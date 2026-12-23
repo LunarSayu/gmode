@@ -154,6 +154,14 @@ namespace solver::detail {
         if (std::bernoulli_distribution(s.want & buttons::JUMP ? s.releaseChance : s.pressChance)(s.random)) {
             s.want ^= buttons::JUMP;
         }
+        // Two-player levels give each half of the dual its own button.
+        if (layer->m_levelSettings->m_twoPlayerMode) {
+            if (!layer->m_gameState.m_isDualMode) {
+                s.want &= ~buttons::JUMP2;
+            } else if (std::bernoulli_distribution(s.want & buttons::JUMP2 ? s.releaseChance : s.pressChance)(s.random)) {
+                s.want ^= buttons::JUMP2;
+            }
+        }
         return true;
     }
 }
