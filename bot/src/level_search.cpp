@@ -69,6 +69,8 @@ namespace {
             for (auto* level : CCArrayExt<GJGameLevel*>(levels)) {
                 int id = level->m_levelID.value();
                 auto* saved = manager->getSavedLevel(id);
+                log::info("queue: found {} '{}', stars {}, length {}", id, std::string(level->m_levelName), level->m_stars.value(),
+                    level->m_levelLength);
                 page.levels.push_back({
                     .id = id,
                     .name = std::string(level->m_levelName),
@@ -133,12 +135,12 @@ namespace {
     }
 }
 
-void level_search::search(queue::Filter const& filter, int stage, int page, std::function<void(std::optional<Page>)> done) {
-    // The most downloaded levels first, without the ones completed already.
-    auto* object = GJSearchObject::create(SearchType::Downloaded, "", queue::difficultyCode(filter),
-        queue::lengthCode(filter.length, stage), page, /* star */ false, /* uncompleted */ true, /* featured */ false,
+void level_search::search(queue::Search const& search, int page, std::function<void(std::optional<Page>)> done) {
+    // The game itself leaves out the completed levels it still has saved.
+    auto type = search.query.empty() ? SearchType::Downloaded : SearchType::Search;
+    auto* object = GJSearchObject::create(type, search.query, search.difficulty, search.length, page, /* star */ false, /* uncompleted */ true, /* featured */ false,
         /* songID */ 0, /* original */ false, /* twoPlayer */ false, /* customSong */ false, /* songFilter */ false,
-        /* noStar */ false, /* coins */ false, /* epic */ false, /* legendary */ false, /* mythic */ false,
+        /* noStar */ search.unratedOnly, /* coins */ false, /* epic */ false, /* legendary */ false, /* mythic */ false,
         /* onlyCompleted */ false, /* demonFilter */ 0, /* folder */ 0, /* searchMode */ 0);
     listener().search(object, std::move(done));
 }

@@ -7,9 +7,10 @@
 namespace level_queue {
     queue::Queue const& state();
 
-    // Both leave the level that is open now. They only set a message while the editor is open.
+    // Both wait until the user leaves a level of their own or the editor.
     void start(queue::Settings settings);
     void resume(queue::Settings settings);
+    // Both stop the bot too if it plays a level of the queue.
     void pause();
     void stop();
 

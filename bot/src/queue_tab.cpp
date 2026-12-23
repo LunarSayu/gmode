@@ -17,7 +17,7 @@ namespace {
 
     constexpr char const* MODES[] = {"Авто-уровни (проходят себя сами)", "Обычные (путь ищет бот)"};
     constexpr char const* DIFFICULTIES[] = {"Любая", "Easy", "Normal", "Hard", "Harder", "Insane", "Demon"};
-    constexpr char const* LENGTHS[] = {"Сначала короткие", "Tiny", "Short", "Medium", "Long", "XL", "Платформер"};
+    constexpr char const* LENGTHS[] = {"Сначала короткие", "Любая", "Tiny", "Short", "Medium", "Long", "XL", "Платформер"};
 
     template <class Enum, int N>
     void combo(char const* label, Enum& value, char const* const (&names)[N], int count = N) {
@@ -36,6 +36,10 @@ namespace {
         }
         // Auto platformers do not exist: somebody has to walk.
         combo("Длина", filter.length, LENGTHS, solve ? IM_ARRAYSIZE(LENGTHS) : IM_ARRAYSIZE(LENGTHS) - 1);
+        if (!solve) {
+            ImGui::TextWrapped("Бот ищет уровни сложности Auto, а потом уровни без оценки со словом auto в названии. "
+                "Те, где игрок погибает, пропускает.");
+        }
         ImGui::SetNextItemWidth(FIELD_WIDTH);
         ImGui::InputInt("Сколько уровней пройти", &settings.goal, 10, 100);
         settings.goal = std::clamp(settings.goal, 1, 100000);
@@ -80,11 +84,14 @@ namespace {
     std::string stepText() {
         auto const& queue = level_queue::state();
         auto name = queue.current() ? queue.current()->name : "";
+        if (queue.blocked()) {
+            return "Жду, пока ты выйдешь из своего уровня или редактора.";
+        }
         switch (queue.step()) {
             case queue::Step::Leave: return "Выхожу из уровня…";
             case queue::Step::Search: return "Ищу уровни…";
             case queue::Step::Download: return fmt::format("Скачиваю: {}", name);
-            case queue::Step::Ready: return fmt::format("Дальше: {}. Жду, пока закроешь свой уровень.", name);
+            case queue::Step::Ready: return fmt::format("Дальше: {}", name);
             case queue::Step::Open: return fmt::format("Открываю: {}", name);
             case queue::Step::Play: return fmt::format("Сейчас идёт: {}", name);
             case queue::Step::Choose: break;
