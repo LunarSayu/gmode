@@ -144,7 +144,7 @@ namespace solver::detail {
         if (k > s.base) {
             int coins = s.coins ? collectedCoins() : 0;
             auto key = cellKey(layer, k, coins);
-            if (!s.cells.contains(key)) {
+            if (!s.cells.contains(key) && !outsideLevel(layer)) {
                 addCell(layer, key, k, coins);
             } else if (++s.idle > IDLE_LIMIT) {
                 restart(layer);

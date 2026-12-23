@@ -212,6 +212,7 @@ void solver::start(Options options) {
         .started = Clock::now(),
     };
     findCoins(layer);
+    findBounds(layer);
     s.requiredCoins = std::min(s.requiredCoins, static_cast<int>(s.coinObjects.size()));
     s.coins = s.coins && s.requiredCoins > 0;
     if (s.portals) {

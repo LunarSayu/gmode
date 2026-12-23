@@ -27,7 +27,6 @@ namespace {
     bool running = false;
     uint64_t probeTicks = 0;
     int probeFrames = 0;
-    int frames = 0;
     // A checksum of the player's way through the first ticks of a search: equal sums mean equal physics.
     constexpr uint64_t CHECKED_TICKS = 40000;
     uint64_t wayTicks = 0;
@@ -86,6 +85,32 @@ namespace {
         }
     }
 
+    // Works in menus as well as in levels: ends the test when the stop file appears, or when its level has not
+    // started in time.
+    class Watchdog : public CCObject {
+    public:
+        void update(float dt) override {
+            m_sinceCheck += dt;
+            m_waited += dt;
+            if (m_sinceCheck < 1) {
+                return;
+            }
+            m_sinceCheck = 0;
+            if (asp::fs::exists(stopFile())) {
+                (void)asp::fs::removeFile(stopFile());
+                endTest("stopped by file");
+            } else if (pending && m_waited > START_TIMEOUT) {
+                pending = false;
+                endTest("the level did not start");
+            }
+        }
+
+    private:
+        static constexpr float START_TIMEOUT = 90;
+        float m_sinceCheck = 0;
+        float m_waited = 0;
+    };
+
     void openLevel(int id) {
         auto* manager = GameLevelManager::sharedState();
         auto* level = isMainLevel(id) ? manager->getMainLevel(id, false) : manager->getSavedLevel(id);
@@ -122,8 +147,7 @@ namespace {
     // `attempts` levels are enough, beaten or not.
     void waitForQueue(size_t attempts) {
         auto const& queue = level_queue::state();
-        bool stopped = ++frames % 60 == 0 && asp::fs::exists(stopFile());
-        if (queue.running() && queue.save().recent.size() < attempts && !stopped) {
+        if (queue.running() && queue.save().recent.size() < attempts) {
             Loader::get()->queueInMainThread([attempts] { waitForQueue(attempts); });
             return;
         }
@@ -189,6 +213,7 @@ class $modify(AutotestMenu, MenuLayer) {
             return true;
         }
         (void)asp::fs::removeFile(path);
+        CCDirector::get()->getScheduler()->scheduleUpdateForTarget(new Watchdog(), 0, false);
         if (text.unwrap().find("menu") != std::string::npos) {
             ImGuiCocos::get().setVisible(true);
         }
@@ -271,12 +296,6 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void update(float dt) {
         GJBaseGameLayer::update(dt);
-        // Creating the stop file ends a test early.
-        if (running && ++frames % 60 == 0 && asp::fs::exists(stopFile())) {
-            (void)asp::fs::removeFile(stopFile());
-            endTest("stopped by file");
-            return;
-        }
         if (running && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
         }

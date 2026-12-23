@@ -20,6 +20,11 @@ namespace solver::detail {
     // Settles for the most coins reached so far. Returns false if there is nothing to give up.
     bool relaxGoals();
 
+    void findBounds(PlayLayer* layer);
+    // Whether the player has left everything around it far above or below. Such runs fly on through nothing for
+    // long and would count as the furthest ones.
+    bool outsideLevel(PlayLayer* layer);
+
     void findGates(PlayLayer* layer);
     void checkGates(PlayLayer* layer);
 
