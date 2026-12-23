@@ -132,3 +132,23 @@ TEST(platformer_distance_follows_teleports) {
     linked.solve({{270, 0, 299, 29}});
     CHECK(linked.at(15, 15) != DistanceField::UNREACHABLE);
 }
+
+TEST(platformer_cell_key_sees_a_door_move) {
+    Motion player{.x = 8265, .y = 705};
+    auto state = [&](platformer::Movable const& object) {
+        uint64_t level = 0;
+        platformer::addState(level, 3, object, player);
+        return level;
+    };
+    platformer::Movable door{.x = 8295, .y = 727, .startX = 8295, .startY = 727};
+    CHECK(state(door) == 0);
+    door.y = 697;
+    CHECK(state(door) != 0);
+    auto halfway = state(door);
+    door.y = 667;
+    CHECK(state(door) != halfway);
+    CHECK(state({.x = 8295, .y = 727, .startX = 8295, .startY = 727, .disabled = true}) != 0);
+    CHECK(state({.x = 9000, .y = 697, .startX = 9000, .startY = 727}) == 0);
+    std::array players{player};
+    CHECK(platformer::cellKey(players, 0, {}) != platformer::cellKey(players, 0, {}, halfway));
+}

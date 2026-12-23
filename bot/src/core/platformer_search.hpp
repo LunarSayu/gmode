@@ -30,6 +30,11 @@ namespace platformer {
     inline constexpr double STAGE_FALLOFF = 20;
     // Once stuck the distance may be misleading and the checkpoint a side path: more picks ignore them.
     inline constexpr double STUCK_GREEDY = 0.4;
+    // Solids and hazards this near a cell are part of it, told apart once moved this far: a door halfway
+    // open is not the closed one, and waiting for it has to lead to new cells.
+    inline constexpr float NEAR_X = 150;
+    inline constexpr float NEAR_Y = 120;
+    inline constexpr float MOVE_STEP = 15;
 
     struct Motion {
         float x = 0;
@@ -65,8 +70,41 @@ namespace platformer {
         mix(hash, progress.stage);
     }
 
-    inline uint64_t cellKey(std::span<Motion const> players, buttons::Mask held, Progress const& progress) {
+    // A solid or hazard that triggers can move or switch off.
+    struct Movable {
+        float x = 0;
+        float y = 0;
+        float startX = 0;
+        float startY = 0;
+        bool disabled = false;
+    };
+
+    // Adds object `index` to the state of the level around the player's cell, unless it is away from there
+    // or where the level put it. The order of the calls does not matter.
+    inline void addState(uint64_t& state, size_t index, Movable const& object, Motion const& player) {
+        float x = (step(player.x, CELL_WIDTH) + 0.5f) * CELL_WIDTH;
+        float y = (step(player.y, CELL_HEIGHT) + 0.5f) * CELL_HEIGHT;
+        if (std::abs(object.x - x) > NEAR_X || std::abs(object.y - y) > NEAR_Y) {
+            return;
+        }
+        auto moveX = static_cast<int64_t>(std::round((object.x - object.startX) / MOVE_STEP));
+        auto moveY = static_cast<int64_t>(std::round((object.y - object.startY) / MOVE_STEP));
+        if (moveX == 0 && moveY == 0 && !object.disabled) {
+            return;
+        }
+        uint64_t hash = 0;
+        mix(hash, static_cast<int64_t>(index) + 1);
+        mix(hash, moveX);
+        mix(hash, moveY);
+        mix(hash, object.disabled);
+        state += hash;
+    }
+
+    // `level` is the state gathered by addState.
+    inline uint64_t cellKey(std::span<Motion const> players, buttons::Mask held, Progress const& progress,
+        uint64_t level = 0) {
         uint64_t key = 0;
+        mix(key, static_cast<int64_t>(level));
         for (auto const& p : players) {
             mix(key, step(p.x, CELL_WIDTH));
             mix(key, step(p.y, CELL_HEIGHT));
