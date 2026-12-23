@@ -20,9 +20,9 @@ solver::detail::State solver::detail::s;
 // Go-Explore: an archive of reached cells (stretch of the level, height, game mode), each with a
 // practice checkpoint. Every attempt restarts from a promising cell and explores with random inputs.
 namespace {
-    // Simulation time per rendered frame. Drawing takes about 3 ms a frame whatever the budget, so the search
-    // runs at about 30 fps: still smooth enough for the menu, with a bigger share of time for the simulation.
-    constexpr auto FRAME_BUDGET = std::chrono::milliseconds(30);
+    // Simulation time per rendered frame. Showing a frame takes several ms whatever is on it, and during the search
+    // only the menu is: 18 fps are enough for that.
+    constexpr auto FRAME_BUDGET = std::chrono::milliseconds(50);
     constexpr float TICK = 1.f / 240.f;
 
     Outcome lastOutcome = Outcome::None;
