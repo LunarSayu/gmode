@@ -1,4 +1,5 @@
 #include "bot.hpp"
+#include "core/buttons.hpp"
 #include "macro.hpp"
 
 #include <Geode/Geode.hpp>
@@ -75,7 +76,15 @@ void bot::play() {
 }
 
 void bot::stop() {
+    auto* level = PlayLayer::get();
+    bool playing = s.mode == Mode::Playing;
     s.mode = Mode::Idle;
+    // A platformer would go on running with the buttons the playback left held.
+    if (playing && level && level->m_isPlatformer) {
+        for (auto const& button : buttons::ALL) {
+            level->handleButton(false, button.id, !button.player2);
+        }
+    }
     s.status = "Остановлено.";
 }
 
@@ -117,6 +126,10 @@ class $modify(BotPlayLayer, PlayLayer) {
     void resetLevel() {
         if (s.mode != Mode::Idle) {
             GameToolbox::fast_srand(s.macro.seed);
+            // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
+            if (m_isPlatformer) {
+                removeAllCheckpoints();
+            }
         }
         PlayLayer::resetLevel();
         if (s.mode == Mode::Recording) {
@@ -142,8 +155,10 @@ class $modify(BotPlayLayer, PlayLayer) {
         // GD "kills" the player with an anticheat spike on start; that is not a real death.
         if (s.mode == Mode::Playing && object != m_anticheatSpike && m_playerDied) {
             s.mode = Mode::Idle;
-            s.status = fmt::format("Макрос разбился на {}%.", static_cast<int>(getCurrentPercent()));
-            log::info("playback died at {}%", getCurrentPercent());
+            s.status = m_isPlatformer ? std::string("Макрос разбился.")
+                : fmt::format("Макрос разбился на {}%.", static_cast<int>(getCurrentPercent()));
+            log::info("playback died at {}%, x {:.0f} y {:.0f}, progress {}", getCurrentPercent(),
+                player->m_position.x, player->m_position.y, m_gameState.m_currentProgress);
         }
     }
 
