@@ -43,12 +43,12 @@ TEST(platformer_never_holds_both_directions) {
 
 TEST(platformer_archive_takes_clearly_shorter_paths) {
     Archive archive;
-    CHECK(archive.wants(1, 1000));
-    archive.put(1, 10, 1000, 500, 0);
-    CHECK(!archive.wants(1, 1000));
-    CHECK(!archive.wants(1, 850));
-    CHECK(archive.wants(1, 700));
-    archive.put(1, 10, 700, 500, 0);
+    CHECK(archive.wants(1, 1, 1000));
+    archive.put(1, 1, 10, 1000, 500, 0);
+    CHECK(!archive.wants(1, 1, 1000));
+    CHECK(!archive.wants(1, 1, 850));
+    CHECK(archive.wants(1, 1, 700));
+    archive.put(1, 1, 10, 700, 500, 0);
     CHECK(archive.size() == 1);
     CHECK(archive.live() == 1);
 }
@@ -57,9 +57,9 @@ TEST(platformer_archive_prefers_unexplored_sectors) {
     Archive archive;
     std::mt19937_64 random{1};
     for (uint64_t i = 0; i < 50; ++i) {
-        archive.put(i, 1, 10, 100, 0);
+        archive.put(i, i, 1, 10, 100, 0);
     }
-    archive.put(100, 2, 10, 100, 0);
+    archive.put(100, 100, 2, 10, 100, 0);
     int lonely = 0;
     for (int i = 0; i < 100; ++i) {
         lonely += archive.pick(random) == 100;
@@ -73,10 +73,10 @@ TEST(platformer_archive_evicts_but_keeps_every_sector) {
     std::mt19937_64 random{1};
     CHECK(!archive.pick(random));
     for (uint64_t i = 0; i < 90; ++i) {
-        archive.put(i, 1, 10, 100, 0);
+        archive.put(i, i, 1, 10, 100, 0);
     }
     for (uint64_t i = 90; i < 101; ++i) {
-        archive.put(i, i, 10, 100, 0);
+        archive.put(i, i, i, 10, 100, 0);
     }
     CHECK(archive.evict(101).empty());
     auto forgotten = archive.evict(50);
@@ -94,8 +94,8 @@ TEST(platformer_archive_evicts_but_keeps_every_sector) {
 TEST(platformer_archive_leaves_passed_level_checkpoints) {
     Archive archive;
     std::mt19937_64 random{1};
-    archive.put(1, 1, 10, 100, 0);
-    archive.put(2, 2, 10, 100, 1);
+    archive.put(1, 1, 1, 10, 100, 0);
+    archive.put(2, 2, 2, 10, 100, 1);
     int old = 0;
     for (int i = 0; i < 40; ++i) {
         old += archive.pick(random) == 1;
@@ -156,10 +156,10 @@ TEST(platformer_cell_key_sees_a_door_move) {
 TEST(platformer_archive_waits_on_the_ground_with_something_under_way) {
     Archive archive;
     std::mt19937_64 random{1};
-    archive.put(1, 1, 10, 100, 0, {.standing = false, .pending = true});
+    archive.put(1, 1, 1, 10, 100, 0, {.standing = false, .pending = true});
     CHECK(!archive.pick(random, false, true));
-    archive.put(2, 2, 10, 100, 0, {.standing = true, .pending = true, .waited = 2});
-    archive.put(3, 3, 10, 100, 0, {.standing = true, .pending = false});
+    archive.put(2, 2, 2, 10, 100, 0, {.standing = true, .pending = true, .waited = 2});
+    archive.put(3, 3, 3, 10, 100, 0, {.standing = true, .pending = false});
     int chosen = 0;
     for (int i = 0; i < 100; ++i) {
         chosen += archive.pick(random, false, true) == 2;
@@ -173,4 +173,26 @@ TEST(platformer_waiting_makes_new_cells_in_the_same_sector) {
     std::array players{player};
     CHECK(platformer::cellKey(players, 0, {}) != platformer::cellKey(players, 0, {.waited = 1}));
     CHECK(platformer::sectorKey(player, {}) == platformer::sectorKey(player, {.waited = 1}));
+}
+
+TEST(platformer_archive_limits_the_states_of_a_place) {
+    Archive archive;
+    for (uint64_t state = 0; state < platformer::STATES_PER_PLACE; ++state) {
+        CHECK(archive.wants(state, 7, 100));
+        CHECK(archive.put(state, 7, 1, 100, 500, 0) == (state == 0));
+    }
+    CHECK(!archive.wants(99, 7, 100));
+    CHECK(archive.wants(99, 8, 100));
+    CHECK(archive.places() == 1);
+}
+
+TEST(platformer_distance_shows_its_way) {
+    DistanceField field(300, 150);
+    field.block({150, 0, 180, 120});
+    field.solve({{270, 0, 299, 29}});
+    auto way = field.way(15, 15);
+    CHECK(way.size() > 10);
+    CHECK(way.front().distance == field.at(15, 15));
+    CHECK(way.back().distance == 0);
+    CHECK(std::ranges::any_of(way, [](auto const& point) { return point.y > 120; }));
 }

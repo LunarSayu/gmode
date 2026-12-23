@@ -203,14 +203,14 @@ namespace solver::detail {
             return spawns > 0 || moves > 0;
         }
 
-        void addCell(PlayLayer* layer, uint64_t key, uint64_t sector, size_t k, int waited) {
+        // True if the run got to a new place.
+        bool addCell(PlayLayer* layer, uint64_t key, uint64_t place, uint64_t sector, size_t k, int waited) {
             auto* checkpoint = layer->createCheckpoint();
             checkpoint->retain();
             s.nodes.push_back({s.parent, k, layer->m_gameState.m_currentProgress, key, std::move(s.inputs)});
             s.parent = static_cast<int>(s.nodes.size() - 1);
             s.base = k;
             s.inputs.clear();
-            s.idle = 0;
 
             if (auto old = s.cells.find(key); old != s.cells.end()) {
                 ++search.shortened;
@@ -244,7 +244,7 @@ namespace solver::detail {
                 search.advancedAt = s.attempts;
                 search.movedAtFront = 0;
             }
-            search.archive.put(key, sector, k, distance, static_cast<int>(search.touched.size()),
+            bool newPlace = search.archive.put(key, place, sector, k, distance, static_cast<int>(search.touched.size()),
                 {layer->m_player1->m_isOnGround, pending(layer), waited});
             s.best = std::max(s.best, platformerPercent());
             for (auto forgotten : search.archive.evict(MAX_CHECKPOINTS)) {
@@ -252,6 +252,23 @@ namespace solver::detail {
                 cell.checkpoint->release();
                 cell.checkpoint = nullptr;
             }
+            return newPlace;
+        }
+
+        // The way the field leads from the start, a point every 300 units and at each teleport.
+        void logWay(CCPoint start) {
+            auto way = search.field.way(start.x, start.y);
+            std::string line;
+            int air = 0;
+            for (size_t i = 0; i < way.size(); ++i) {
+                air += way[i].air;
+                bool jumps = i + 1 < way.size() &&
+                    std::abs(way[i + 1].x - way[i].x) + std::abs(way[i + 1].y - way[i].y) > platformer::DistanceField::TILE * 1.5f;
+                if (i % 10 == 0 || jumps || i + 1 == way.size()) {
+                    line += fmt::format(" {:.0f},{:.0f}{}{}", way[i].x, way[i].y, way[i].air ? "a" : "", jumps ? " =>" : "");
+                }
+            }
+            log::info("platformer: the way from the start, {} tiles, {} through the air:{}", way.size(), air, line);
         }
 
         void report(PlayLayer* layer) {
@@ -260,9 +277,9 @@ namespace solver::detail {
             }
             search.reported = Clock::now();
             auto const& archive = search.archive;
-            log::info("platformer: {:.0f}s, {} attempts ({} idled), {} cells ({} live, {} shortened), {} sectors",
+            log::info("platformer: {:.0f}s, {} attempts ({} idled), {} cells ({} live, {} shortened) at {} places, {} sectors",
                 secondsSince(s.started), s.attempts, search.idled, archive.size(), archive.live(), search.shortened,
-                archive.sectors());
+                archive.places(), archive.sectors());
             log::info("platformer:   {} attempts since getting nearer; near that point solids have moved up to {:.0f}",
                 s.attempts - search.advancedAt, search.movedAtFront);
             log::info("platformer:   best {}%, {:.0f} from the finish at {:.0f},{:.0f}, highest y {:.0f}, level checkpoints {}/{}, coins {}",
@@ -321,6 +338,7 @@ namespace solver::detail {
             search.useField = way != platformer::DistanceField::UNREACHABLE;
             if (search.useField) {
                 search.startDistance = way;
+                logWay(start);
             }
         }
         log::info("platformer: start at {:.0f},{:.0f}, {:.0f} from the finish {}, {} level checkpoints, {} movable solids",
@@ -359,11 +377,14 @@ namespace solver::detail {
                 search.movedAtFront = std::max(search.movedAtFront, moved);
             }
             auto key = platformer::cellKey(std::span(players).first(count), s.held, progress, level);
-            if (search.archive.wants(key, k)) {
-                if (k >= s.base + CELL_GAP) {
-                    addCell(layer, key, platformer::sectorKey(players[0], progress), k, waited);
-                }
-            } else if (!search.waiting && ++s.idle > IDLE_LIMIT) {
+            auto place = platformer::cellKey(std::span(players).first(count), s.held, progress);
+            bool wanted = search.archive.wants(key, place, k);
+            bool newPlace = wanted && k >= s.base + CELL_GAP &&
+                addCell(layer, key, place, platformer::sectorKey(players[0], progress), k, waited);
+            // Only places keep a run going: things that move for ever give old places new states without end.
+            if (newPlace) {
+                s.idle = 0;
+            } else if (!search.waiting && (!wanted || k >= s.base + CELL_GAP) && ++s.idle > IDLE_LIMIT) {
                 ++search.idled;
                 platformerRestart(layer);
                 return false;

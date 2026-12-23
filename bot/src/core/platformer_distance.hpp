@@ -18,6 +18,13 @@ namespace platformer {
         float top;
     };
 
+    struct Waypoint {
+        float x;
+        float y;
+        float distance;
+        bool air;  // nothing to stand on below
+    };
+
     class DistanceField {
     public:
         static constexpr float TILE = 30;
@@ -105,6 +112,38 @@ namespace platformer {
                 }
             }
             return best;
+        }
+
+        // The tiles the field leads through from a point to the finish, to show what it assumes.
+        std::vector<Waypoint> way(float x, float y) const {
+            std::vector<Waypoint> points;
+            if (at(x, y) == UNREACHABLE) {
+                return points;
+            }
+            int here = index(x, y);
+            while (true) {
+                points.push_back({(here % m_width + 0.5f) * TILE, (here / m_width + 0.5f) * TILE, m_distance[here],
+                    !supported(here)});
+                int next = here;
+                auto consider = [&](int to) {
+                    if (m_distance[to] < m_distance[next]) {
+                        next = to;
+                    }
+                };
+                if (here % m_width > 0) consider(here - 1);
+                if (here % m_width + 1 < m_width) consider(here + 1);
+                if (here >= m_width) consider(here - m_width);
+                if (here + m_width < m_width * m_height) consider(here + m_width);
+                for (auto const& [to, from] : m_links) {
+                    if (from == here) {
+                        consider(to);
+                    }
+                }
+                if (next == here) {
+                    return points;
+                }
+                here = next;
+            }
         }
 
     private:
