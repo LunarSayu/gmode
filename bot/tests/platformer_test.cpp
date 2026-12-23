@@ -282,3 +282,47 @@ TEST(platformer_archive_prefers_the_edge) {
     }
     CHECK(middle < 80);
 }
+
+TEST(platformer_grid_finds_what_is_near) {
+    platformer::Grid grid;
+    grid.add(1, 100, 100);
+    grid.add(2, 390, 100);
+    grid.add(3, 5000, 100);
+    grid.add(4, -30, -30);
+    std::vector<uint32_t> found;
+    grid.around(120, 100, 150, 150, [&](uint32_t id) { found.push_back(id); });
+    CHECK(std::ranges::find(found, 1) != found.end());
+    CHECK(std::ranges::find(found, 4) != found.end());
+    CHECK(std::ranges::find(found, 3) == found.end());
+    grid.clear();
+    found.clear();
+    grid.around(120, 100, 150, 150, [&](uint32_t id) { found.push_back(id); });
+    CHECK(found.empty());
+}
+
+TEST(platformer_moves_lean_toward_the_finish) {
+    std::mt19937_64 random{1};
+    platformer::Moves moves;
+    buttons::Mask held = 0;
+    int left = 0;
+    int right = 0;
+    for (int i = 0; i < 40000; ++i) {
+        held = moves.next(held, random, buttons::RIGHT);
+        left += (held & buttons::LEFT) != 0;
+        right += (held & buttons::RIGHT) != 0;
+    }
+    CHECK(right > 2 * left);
+    CHECK(left > 0);
+}
+
+TEST(platformer_archive_prefers_cells_reached_sooner) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    archive.put(1, 1, 1, 100, 500, 0, {.standing = true});
+    archive.put(2, 2, 1, 6000, 500, 0, {.standing = true});
+    int soon = 0;
+    for (int i = 0; i < 20; ++i) {
+        soon += archive.pick(random) == 1;
+    }
+    CHECK(soon >= 14);
+}

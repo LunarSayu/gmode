@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <random>
 #include <span>
@@ -37,6 +38,9 @@ namespace platformer {
     inline constexpr double OPERATED_FALLOFF = 3;
     // A cell in the air is picked this much less often than one where the player stands.
     inline constexpr double AIRBORNE = 0.35;
+    // Among the cells of a sector those reached sooner are preferred, so that the found path stays short:
+    // this many decisions on top of both times keep early cells from differing much.
+    inline constexpr double COST_SLACK = 600;
     // Solids and hazards this near a cell are part of it, told apart once moved this far: a door halfway
     // open is not the closed one, and waiting for it has to lead to new cells.
     inline constexpr float NEAR_X = 150;
@@ -194,6 +198,43 @@ namespace platformer {
         int waited = 0;
     };
 
+    // Things by where they are, to look only at those near the player: big levels have tens of thousands.
+    class Grid {
+    public:
+        static constexpr float SIZE = 200;
+
+        void clear() {
+            for (auto& [key, ids] : m_buckets) {
+                ids.clear();
+            }
+        }
+
+        void add(uint32_t id, float x, float y) {
+            m_buckets[bucket(step(x, SIZE), step(y, SIZE))].push_back(id);
+        }
+
+        // Visits everything added within `dx` and `dy` of the point, and some a little farther off.
+        template <class F>
+        void around(float x, float y, float dx, float dy, F&& visit) const {
+            for (auto column = step(x - dx, SIZE); column <= step(x + dx, SIZE); ++column) {
+                for (auto row = step(y - dy, SIZE); row <= step(y + dy, SIZE); ++row) {
+                    if (auto it = m_buckets.find(bucket(column, row)); it != m_buckets.end()) {
+                        for (auto id : it->second) {
+                            visit(id);
+                        }
+                    }
+                }
+            }
+        }
+
+    private:
+        static uint64_t bucket(int64_t column, int64_t row) {
+            return (static_cast<uint64_t>(column) << 32) ^ static_cast<uint32_t>(row);
+        }
+
+        std::unordered_map<uint64_t, std::vector<uint32_t>> m_buckets;
+    };
+
     // Runs made of whole moves: walk one way for a while, jump holding anything from a tap to the full
     // jump, steer as a choice of its own. Independent coin flips every decision rarely line these up.
     struct Moves {
@@ -202,27 +243,30 @@ namespace platformer {
         int wait = 0;
         int hold = 0;
 
-        buttons::Mask next(buttons::Mask held, std::mt19937_64& random) {
-            // Short and long spans alike: every doubling is as likely as any other.
-            auto span = [&](int low, int high) {
-                std::uniform_real_distribution<double> power(std::log(low), std::log(high));
-                return static_cast<int>(std::lround(std::exp(power(random))));
-            };
+        // Short and long spans alike: every doubling is as likely as any other.
+        static int span(int low, int high, std::mt19937_64& random) {
+            std::uniform_real_distribution<double> power(std::log(low), std::log(high));
+            return static_cast<int>(std::lround(std::exp(power(random))));
+        }
+
+        // `toward` is the walk key that leads to the finish, if the run is to lean that way.
+        buttons::Mask next(buttons::Mask held, std::mt19937_64& random, buttons::Mask toward = 0) {
             if (--walk <= 0) {
                 constexpr buttons::Mask DIRECTIONS[]{0, buttons::LEFT, buttons::RIGHT};
-                std::discrete_distribution<int> direction{1, 4, 4};
+                std::discrete_distribution<int> direction{
+                    1, toward == buttons::LEFT ? 16.0 : 4.0, toward == buttons::RIGHT ? 16.0 : 4.0};
                 held = static_cast<buttons::Mask>((held & ~(buttons::LEFT | buttons::RIGHT)) | DIRECTIONS[direction(random)]);
-                walk = span(4, 160);
+                walk = span(4, 160, random);
             }
             if (held & buttons::JUMP) {
                 if (--hold <= 0) {
                     held &= ~buttons::JUMP;
-                    wait = span(1, 120);
+                    wait = span(1, 120, random);
                 }
             } else if (--wait <= 0) {
                 held |= buttons::JUMP;
                 // Half of the jumps are held long enough for the highest.
-                hold = std::bernoulli_distribution(0.5)(random) ? span(40, 80) : span(1, 40);
+                hold = std::bernoulli_distribution(0.5)(random) ? span(40, 80, random) : span(1, 40, random);
             }
             return held;
         }
@@ -305,12 +349,19 @@ namespace platformer {
             }
             auto& sector = m_sectors.at(m_order[std::discrete_distribution<size_t>(weights.begin(), weights.end())(random)]);
             weights.clear();
+            double soonest = std::numeric_limits<double>::max();
+            for (auto key : sector.cells) {
+                if (auto const& cell = m_cells.at(key); cell.live) {
+                    soonest = std::min(soonest, static_cast<double>(cell.cost));
+                }
+            }
             for (auto key : sector.cells) {
                 auto const& cell = m_cells.at(key);
+                double late = (soonest + COST_SLACK) / (static_cast<double>(cell.cost) + COST_SLACK);
                 // Waiting goes on where an earlier wait got to. A jump can only begin where the player stands.
                 double value = wait ? waitWeight(cell) * (1 + cell.waiting.waited)
                     : cell.live * (cell.waiting.standing ? 1 : AIRBORNE);
-                weights.push_back(value / (1 + cell.visits));
+                weights.push_back(value * late * late / (1 + cell.visits));
             }
             auto key = sector.cells[std::discrete_distribution<size_t>(weights.begin(), weights.end())(random)];
             ++sector.picks;
