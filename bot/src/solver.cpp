@@ -24,6 +24,7 @@ namespace {
     // only the menu is: 18 fps are enough for that.
     constexpr auto FRAME_BUDGET = std::chrono::milliseconds(50);
     constexpr float TICK = 1.f / 240.f;
+    constexpr float WORLD_SIZE = 1e6f;
 
     Outcome lastOutcome = Outcome::None;
 
@@ -245,6 +246,20 @@ void solver::stop() {
 }
 
 class $modify(SolverBaseLayer, GJBaseGameLayer) {
+    // An object that effects have thrown out of the world would crash the game, which keeps a list per 100 units.
+    void updateObjectSection(GameObject* object) {
+        if (isSearching(this)) {
+            auto position = object->getRealPosition();
+            if (!(std::abs(position.x) < WORLD_SIZE && std::abs(position.y) < WORLD_SIZE)) {
+                log::warn("solver: object {} (groups {}) left the world at {},{}, putting it back", object->m_objectID,
+                    object->m_groupCount, position.x, position.y);
+                object->resetObject();
+                return;
+            }
+        }
+        GJBaseGameLayer::updateObjectSection(object);
+    }
+
 
     void handleButton(bool down, int button, bool isPlayer1) {
         if (isSearching(this) && !s.injecting) {

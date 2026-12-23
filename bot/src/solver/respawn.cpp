@@ -43,7 +43,8 @@ namespace solver::detail {
                     continue;
                 }
                 groups.insert({effect->m_centerGroupID, effect->m_targetModCenterID, effect->m_rotationTargetID});
-                if (typeinfo_cast<TeleportPortalObject*>(object)) {
+                // Area effects build on where they left an object, so what they move has to be put back every time.
+                if (typeinfo_cast<TeleportPortalObject*>(object) || typeinfo_cast<EnterEffectObject*>(object)) {
                     groups.insert(effect->m_targetGroupID);
                 }
                 // A remap can turn any group into a center.
