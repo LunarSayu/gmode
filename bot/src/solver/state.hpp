@@ -38,6 +38,12 @@ namespace solver::detail {
         bool dropped = false;
     };
 
+    // How low and high the objects reach in one stretch of the level that a player can touch.
+    struct Column {
+        float low = 1e9f;
+        float high = -1e9f;
+    };
+
     struct Cell {
         int node;
         CheckpointObject* checkpoint;
@@ -89,6 +95,7 @@ namespace solver::detail {
         std::vector<int> coinMisses;
         bool portals = false;
         std::vector<Gate> gates;
+        std::vector<Column> columns;
         std::vector<Node> nodes;
         std::unordered_map<uint64_t, Cell> cells;
         // The objects a respawn has to reset; built on the first one.
@@ -135,9 +142,10 @@ namespace solver::detail {
         std::vector<macro::Input> polished;
         std::vector<macro::Input> replay;
         std::vector<Anchor> anchors;
-        // Accepted removals, in order, and how many of them the verify run has put back.
+        // Accepted removals, in order. The verify run puts back repairBatch of them after failing at failedAt.
         std::vector<std::array<macro::Input, 2>> removed;
-        int repairs = 0;
+        size_t repairBatch = 0;
+        unsigned failedAt = 0;
         size_t pair = 0;
         size_t partner = 0;
         size_t next = 0;

@@ -174,14 +174,17 @@ namespace solver::detail {
         }
 
         // Takes stock of the exploration that just ended.
-        void concludeRun() {
+        void concludeRun(PlayLayer* layer) {
             auto& counts = s.ways[s.way];
             ++counts[0];
             counts[1] += s.advancedAt == s.attempts;
             if (s.died) {
                 // The script was survived once, so a death on the way means that the respawn lost something.
                 s.divergedRetries += s.retry && s.retry->way != classic::Way::Vary && s.lastDecision * DECISION < s.retry->until;
-                s.deepRuns.add(s.parent, s.lastDecision, s.coins ? collectedCoins() : 0, std::move(s.inputs), s.attempts);
+                // A run that left the level lives on in the void; it is no way forward.
+                if (!outsideLevel(layer)) {
+                    s.deepRuns.add(s.parent, s.lastDecision, s.coins ? collectedCoins() : 0, std::move(s.inputs), s.attempts);
+                }
             }
             if (s.attempts % LOG_EVERY == 0) {
                 logProgress();
@@ -190,7 +193,7 @@ namespace solver::detail {
     }
 
     void restart(PlayLayer* layer) {
-        concludeRun();
+        concludeRun(layer);
         s.retry.reset();
         s.steering.reset();
         s.nextScripted = 0;
@@ -234,7 +237,7 @@ namespace solver::detail {
             if (fine) {
                 classic::mixFine(key, layer->m_player1->m_position.y, layer->m_player1->m_yVelocity);
             }
-            if (!s.cells.contains(key)) {
+            if (!s.cells.contains(key) && !outsideLevel(layer)) {
                 addCell(layer, key, k, coins, fine);
             } else if ((!s.retry || k > s.retry->end) && ++s.idle > classic::IDLE_LIMIT) {
                 restart(layer);

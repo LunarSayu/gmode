@@ -15,6 +15,14 @@ namespace solver::detail {
         // GATE_PATIENCE misses drop it as decoration or a trap off the route.
         constexpr float GATE_PROOF = 900;
         constexpr int GATE_PATIENCE = 1000;
+        // The level is cut into columns this wide to know how high and low its objects reach around the player.
+        constexpr float COLUMN = 300;
+        constexpr int COLUMNS_BEHIND = 2;
+        constexpr int COLUMNS_AHEAD = 3;
+        constexpr float OUTSIDE_MARGIN = 150;
+        // Triggers can bring objects from elsewhere, so being outside is held against runs only this long.
+        constexpr int OUTSIDE_PATIENCE = 6000;
+
         // Portals this far above or below the player are off the screen: on another floor of a level that turns back,
         // or parts stored off the route. They still get a few tries.
         constexpr float GATE_FAR = 350;
@@ -313,6 +321,37 @@ namespace solver::detail {
         log::info("solver: settling for {} of {} coins", most, s.requiredCoins);
         s.requiredCoins = most;
         return true;
+    }
+
+    void findBounds(PlayLayer* layer) {
+        s.columns.clear();
+        for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+            auto type = object->getType();
+            auto rect = object->getObjectRect();
+            if (type == GameObjectType::Decoration || type == GameObjectType::Modifier || rect.getMidX() < 0) {
+                continue;
+            }
+            auto index = static_cast<size_t>(rect.getMidX() / COLUMN);
+            if (index >= s.columns.size()) {
+                s.columns.resize(index + 1);
+            }
+            s.columns[index].low = std::min(s.columns[index].low, rect.getMinY());
+            s.columns[index].high = std::max(s.columns[index].high, rect.getMaxY());
+        }
+    }
+
+    bool outsideLevel(PlayLayer* layer) {
+        if (s.attempts - s.advancedAt > OUTSIDE_PATIENCE) {
+            return false;
+        }
+        auto position = layer->m_player1->m_position;
+        int column = static_cast<int>(position.x / COLUMN);
+        Column around;
+        for (int i = std::max(column - COLUMNS_BEHIND, 0); i <= column + COLUMNS_AHEAD && i < static_cast<int>(s.columns.size()); ++i) {
+            around.low = std::min(around.low, s.columns[i].low);
+            around.high = std::max(around.high, s.columns[i].high);
+        }
+        return around.low <= around.high && (position.y > around.high + OUTSIDE_MARGIN || position.y < around.low - OUTSIDE_MARGIN);
     }
 
     void findGates(PlayLayer* layer) {

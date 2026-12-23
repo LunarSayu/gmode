@@ -117,10 +117,10 @@ namespace {
                 if (success) {
                     playFound(layer, s.polished);
                 } else if (unsigned frame = layer->m_gameState.m_currentProgress; repair(frame)) {
-                    log::info("solver: polished inputs failed at {:.0f}%, putting one removal back", layer->getCurrentPercent());
+                    log::info("solver: polished inputs failed at {:.0f}%, putting {} removals back", layer->getCurrentPercent(), s.repairBatch);
                     replayFrom(layer, s.polished, 0);
                 } else {
-                    log::info("solver: polished inputs failed from the start, keeping the found ones");
+                    log::info("solver: even the found inputs failed from the start at {:.0f}%, playing them anyway", layer->getCurrentPercent());
                     playFound(layer, s.found);
                 }
                 break;
@@ -214,6 +214,7 @@ void solver::start(Options options) {
         .started = Clock::now(),
     };
     findCoins(layer);
+    findBounds(layer);
     s.requiredCoins = std::min(s.requiredCoins, static_cast<int>(s.coinObjects.size()));
     s.coins = s.coins && s.requiredCoins > 0;
     if (s.portals) {
