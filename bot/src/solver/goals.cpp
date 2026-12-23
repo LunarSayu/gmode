@@ -96,14 +96,14 @@ namespace solver::detail {
         GameObject* next = nullptr;
         for (auto* coin : s.coinObjects) {
             bool missing = std::find(cell.coins.begin(), cell.coins.end(), coin) == cell.coins.end();
-            if (missing && coin->getPositionX() > cell.position.x && (!next || coin->getPositionX() < next->getPositionX())) {
+            if (missing && coin->getRealPosition().x > cell.position.x && (!next || coin->getRealPosition().x < next->getRealPosition().x)) {
                 next = coin;
             }
         }
-        if (!next || next->getPositionX() - cell.position.x > COIN_LOOKAHEAD) {
+        if (!next || next->getRealPosition().x - cell.position.x > COIN_LOOKAHEAD) {
             return 1;
         }
-        return 1 + COIN_PULL * std::exp(-std::abs(next->getPositionY() - cell.position.y) / COIN_HEIGHT);
+        return 1 + COIN_PULL * std::exp(-std::abs(next->getRealPosition().y - cell.position.y) / COIN_HEIGHT);
     }
 
     bool relaxGoals() {

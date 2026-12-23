@@ -1,3 +1,4 @@
 /manager/target/
 /bot/build/
 .env
+/.claude/worktrees/

@@ -81,6 +81,8 @@ namespace solver::detail {
         std::vector<Gate> gates;
         std::vector<Node> nodes;
         std::unordered_map<uint64_t, Cell> cells;
+        // The objects a respawn has to reset; built on the first one.
+        geode::Ref<cocos2d::CCArray> changingObjects;
         // Furthest decision reached with each number of coins, and the attempt that last moved one.
         std::array<size_t, MAX_COINS + 1> furthest{};
         int advancedAt = 0;

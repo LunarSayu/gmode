@@ -1,4 +1,5 @@
 // Development harness, built only with `build.ps1 -Autotest`: <save dir>/autotest with a level id runs the solver.
+#include "autotest_profiler.hpp"
 #include "bot.hpp"
 #include "solver.hpp"
 
@@ -14,7 +15,10 @@ using namespace geode::prelude;
 namespace {
     bool pending = false;
     bool playOnly = false;
+    bool searchOnly = false;
     bool probe = false;
+    bool profiling = false;
+    autotest::Profiler profiler;
     bool quitAfter = false;
     bool running = false;
     uint64_t probeTicks = 0;
@@ -42,6 +46,7 @@ namespace {
 
     void endTest(char const* result) {
         running = false;
+        profiler.stop();
         log::info("autotest: finished, {}", result);
         if (quitAfter) {
             Loader::get()->queueInMainThread([] { utils::game::exit(true); });
@@ -86,6 +91,8 @@ class $modify(AutotestMenu, MenuLayer) {
         playOnly = text.unwrap().find("play") != std::string::npos;
         options.timeLimit = numberAfter(text.unwrap(), "limit");
         probe = text.unwrap().find("probe") != std::string::npos;
+        profiling = text.unwrap().find("profile") != std::string::npos;
+        searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
         pending = true;
@@ -126,6 +133,9 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         GJBaseGameLayer::update(dt);
         if (running && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
+        }
+        if (running && searchOnly && solver::outcome() == solver::Outcome::Solved) {
+            endTest("path found");
         }
         if (!running || !probe) {
             return;
@@ -183,6 +193,9 @@ class $modify(AutotestPlay, PlayLayer) {
         if (pending) {
             pending = false;
             running = true;
+            if (profiling) {
+                profiler.start();
+            }
             if (!probe) {
                 Loader::get()->queueInMainThread([] { playOnly ? bot::play() : solver::start(options); });
             }

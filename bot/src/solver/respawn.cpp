@@ -24,6 +24,35 @@ namespace solver::detail {
             s.lastDecision = SIZE_MAX;
             ++s.attempts;
         }
+
+        // GD resets every object of the level on a respawn, which takes milliseconds on big levels. Plain blocks,
+        // hazards and decoration outside of any group never change during a run, so they are left out.
+        bool changesDuringRun(GameObject* object) {
+            switch (object->getType()) {
+                case GameObjectType::Solid:
+                case GameObjectType::Hazard:
+                case GameObjectType::Slope:
+                case GameObjectType::Decoration:
+                    return object->m_groupCount > 0 || typeid(*object) != typeid(GameObject);
+                default:
+                    return true;
+            }
+        }
+
+        void resetLevel(PlayLayer* layer) {
+            if (!s.changingObjects) {
+                s.changingObjects = CCArray::create();
+                for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+                    if (changesDuringRun(object)) {
+                        s.changingObjects->addObject(object);
+                    }
+                }
+                log::info("solver: a respawn resets {} of {} objects", s.changingObjects->count(), layer->m_objects->count());
+            }
+            auto* all = std::exchange(layer->m_objects, s.changingObjects.data());
+            layer->resetLevel();
+            layer->m_objects = all;
+        }
     }
 
     void setHeld(GJBaseGameLayer* layer, buttons::Mask held) {
@@ -40,7 +69,7 @@ namespace solver::detail {
     void restartFromStart(PlayLayer* layer) {
         setHeld(layer, 0);
         GameToolbox::fast_srand(macro::SEED);
-        layer->resetLevel();
+        resetLevel(layer);
         beginExploration(-1, 0);
         s.pickedCoins.clear();
         s.nextGate = 0;
@@ -52,7 +81,7 @@ namespace solver::detail {
         // removeCheckpoint expect it in creation order and crash otherwise.
         auto* array = layer->m_checkpointArray;
         array->addObject(cell.checkpoint);
-        layer->resetLevel();
+        resetLevel(layer);
         array->removeObject(cell.checkpoint);
         GameToolbox::fast_srand(cell.rng);
         practice_fix::apply(layer->m_player1, cell.player1);
@@ -73,5 +102,6 @@ namespace solver::detail {
             }
         }
         s.cells.clear();
+        s.changingObjects = nullptr;
     }
 }

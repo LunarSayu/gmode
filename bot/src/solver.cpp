@@ -26,6 +26,9 @@ namespace {
 
     Outcome lastOutcome = Outcome::None;
 
+    // Deciding what to draw takes a third of a tick on big levels, so the search skips it between frames.
+    bool drawing = false;
+
     bool isSearching(GJBaseGameLayer* layer) {
         return s.active && layer == PlayLayer::get();
     }
@@ -290,6 +293,12 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
                 endRun(layer);
             }
         }
+        // Only the last tick of a frame is seen.
+        if (s.active) {
+            drawing = true;
+            layer->updateVisibility(TICK);
+            drawing = false;
+        }
         if (s.active && checkTimeLimit(layer)) {
             report(layer);
         }
@@ -297,6 +306,14 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
 };
 
 class $modify(SolverPlayLayer, PlayLayer) {
+    void updateVisibility(float dt) {
+        if (!s.active || drawing) {
+            PlayLayer::updateVisibility(dt);
+        } else {
+            preUpdateVisibility(dt);
+        }
+    }
+
     // Deaths only end the exploration: no explosion and no respawn delay.
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (s.active && object != m_anticheatSpike) {
