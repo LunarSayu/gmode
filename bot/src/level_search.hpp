@@ -14,8 +14,8 @@ namespace level_search {
         int total = -1;
     };
 
-    // The callbacks get nothing or false when the game reports a failure. They may never be called at all
+    // `answered` tells a server that has nothing from a dead connection. The callbacks may never be called at all
     // if the reply is lost; the next request replaces them.
-    void search(queue::Search const& search, int page, std::function<void(std::optional<Page>)> done);
-    void download(int id, std::function<void(bool)> done);
+    void search(queue::Search const& search, int page, std::function<void(std::optional<Page>, bool answered)> done);
+    void download(int id, std::function<void(bool success, bool answered)> done);
 }

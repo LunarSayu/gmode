@@ -37,8 +37,7 @@ namespace {
         // Auto platformers do not exist: somebody has to walk.
         combo("Длина", filter.length, LENGTHS, solve ? IM_ARRAYSIZE(LENGTHS) : IM_ARRAYSIZE(LENGTHS) - 1);
         if (!solve) {
-            ImGui::TextWrapped("Бот ищет уровни сложности Auto, а потом уровни без оценки со словом auto в названии. "
-                "Те, где игрок погибает, пропускает.");
+            ImGui::Checkbox("Если авто-уровни кончатся, брать лёгкие и проходить ботом", &filter.easyAfterAuto);
         }
         ImGui::SetNextItemWidth(FIELD_WIDTH);
         ImGui::InputInt("Сколько уровней пройти", &settings.goal, 10, 100);
@@ -93,7 +92,8 @@ namespace {
             case queue::Step::Download: return fmt::format("Скачиваю: {}", name);
             case queue::Step::Ready: return fmt::format("Дальше: {}", name);
             case queue::Step::Open: return fmt::format("Открываю: {}", name);
-            case queue::Step::Play: return fmt::format("Сейчас идёт: {}", name);
+            case queue::Step::Play:
+                return fmt::format("{}: {}", queue.current()->plan == queue::Plan::Solve ? "Проходит бот" : "Сейчас идёт", name);
             case queue::Step::Choose: break;
         }
         int wait = static_cast<int>(std::ceil(queue.secondsToRequest()));

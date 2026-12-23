@@ -31,8 +31,12 @@ namespace {
         double clock = 0;
         // Whether the queue was running a frame ago.
         bool wasRunning = false;
+        // The solver starts once the player is alive again, and `solving` is true from then on.
+        bool solveWanted = false;
         bool solving = false;
         bool playbackDied = false;
+        // The retry popup closed last; kept so that the next one cannot get the same address.
+        Ref<RetryLevelLayer> retried;
         // Inside the game's levelComplete, which leaves some levels by itself.
         bool completing = false;
         // Leaving a level: not before `leaveAt`, and `endShown` once the end screen has been seen.
@@ -116,7 +120,9 @@ namespace {
             s.unsaved = 0;
             GameManager::sharedState()->save(true);
         }
+        s.solveWanted = false;
         s.solving = false;
+        s.retried = nullptr;
         s.playbackDied = false;
         s.endShown = false;
         s.leaveAt = 0;
@@ -160,21 +166,25 @@ namespace {
                 auto search = queue::searchAt(save.settings.filter, save.stage);
                 log::info("queue: searching '{}', difficulty {}, length {}, page {}", search.query, search.difficulty, search.length,
                     save.page);
-                level_search::search(search, save.page, [](std::optional<level_search::Page> page) {
+                level_search::search(search, save.page, [](std::optional<level_search::Page> page, bool answered) {
                     log::info("queue: search {}, {} levels of {}", page ? "done" : "failed", page ? page->levels.size() : 0,
                         page ? page->total : 0);
-                    page ? state().queue.pageFound(page->levels, page->total) : state().queue.searchFailed();
+                    page ? state().queue.pageFound(page->levels, page->total) : state().queue.searchFailed(answered);
                 });
                 break;
             }
             case Command::Type::Download:
-                level_search::download(command.id, [id = command.id](bool success) {
+                level_search::download(command.id, [id = command.id](bool success, bool answered) {
                     log::info("queue: download of {} {}", id, success ? "done" : "failed");
-                    success ? state().queue.downloaded(id) : state().queue.downloadFailed();
+                    success ? state().queue.downloaded(id) : state().queue.downloadFailed(answered);
                 });
                 break;
             case Command::Type::Open:
                 openLevel(command.id);
+                break;
+            case Command::Type::Solve:
+                log::info("queue: the bot takes level {}, {} s", command.id, s.queue.solveLimit());
+                s.solveWanted = true;
                 break;
             case Command::Type::Leave:
                 leaveLevel();
@@ -184,15 +194,16 @@ namespace {
 
     void startSolver() {
         auto& s = state();
-        if (s.queue.step() != Step::Play) {
-            return;
-        }
         auto const& settings = s.queue.save().settings;
-        solver::start({.coins = settings.coins, .timeLimit = settings.timeLimit});
+        s.solveWanted = false;
         s.solving = true;
+        solver::start({
+            .coins = settings.coins && settings.filter.mode == queue::Mode::Solve,
+            .timeLimit = s.queue.solveLimit(),
+        });
     }
 
-    // Solve mode: how the search and the playback after it are doing.
+    // How the search and the playback after it are doing.
     void watchSolver() {
         auto& s = state();
         switch (solver::outcome()) {
@@ -225,8 +236,12 @@ namespace {
         if (play && s.queue.step() == Step::Play) {
             if (s.solving) {
                 watchSolver();
-            } else if (findLayer<RetryLevelLayer>(play)) {
-                s.queue.levelFailed("Убивает игрока, сам себя не проходит.");
+            } else if (auto* retry = findLayer<RetryLevelLayer>(play); retry && retry != s.retried) {
+                // Shown instead of a restart when auto-retry is off.
+                s.retried = retry;
+                retry->onReplay(nullptr);
+            } else if (s.solveWanted && !play->m_playerDied) {
+                startSolver();
             }
         }
         carryOut(s.queue.update(s.clock, currentScene()));
@@ -296,9 +311,6 @@ class $modify(QueuePlayLayer, PlayLayer) {
             return;
         }
         s.queue.levelStarted();
-        if (s.queue.save().settings.filter.mode == queue::Mode::Solve) {
-            Loader::get()->queueInMainThread(startSolver);
-        }
     }
 
     void levelComplete() {
@@ -329,7 +341,7 @@ class $modify(QueuePlayLayer, PlayLayer) {
         }
         if (s.solving) {
             s.playbackDied = true;
-        } else if (s.queue.save().settings.filter.mode == queue::Mode::Auto) {
+        } else {
             s.queue.playerDied();
         }
     }
