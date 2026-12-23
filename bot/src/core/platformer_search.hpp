@@ -10,6 +10,7 @@
 #include <random>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // The game-free part of the platformer search: what counts as a new state, which one to explore
@@ -34,6 +35,8 @@ namespace platformer {
     inline constexpr double MIN_GREEDY = 0.1;
     // Once stuck, ways that have operated less of the level are this much less likely, per thing.
     inline constexpr double OPERATED_FALLOFF = 3;
+    // A cell in the air is picked this much less often than one where the player stands.
+    inline constexpr double AIRBORNE = 0.35;
     // Solids and hazards this near a cell are part of it, told apart once moved this far: a door halfway
     // open is not the closed one, and waiting for it has to lead to new cells.
     inline constexpr float NEAR_X = 150;
@@ -191,6 +194,40 @@ namespace platformer {
         int waited = 0;
     };
 
+    // Runs made of whole moves: walk one way for a while, jump holding anything from a tap to the full
+    // jump, steer as a choice of its own. Independent coin flips every decision rarely line these up.
+    struct Moves {
+        // Decisions until the walk keys change, until the jump is pressed and until it is let go.
+        int walk = 0;
+        int wait = 0;
+        int hold = 0;
+
+        buttons::Mask next(buttons::Mask held, std::mt19937_64& random) {
+            // Short and long spans alike: every doubling is as likely as any other.
+            auto span = [&](int low, int high) {
+                std::uniform_real_distribution<double> power(std::log(low), std::log(high));
+                return static_cast<int>(std::lround(std::exp(power(random))));
+            };
+            if (--walk <= 0) {
+                constexpr buttons::Mask DIRECTIONS[]{0, buttons::LEFT, buttons::RIGHT};
+                std::discrete_distribution<int> direction{1, 4, 4};
+                held = static_cast<buttons::Mask>((held & ~(buttons::LEFT | buttons::RIGHT)) | DIRECTIONS[direction(random)]);
+                walk = span(4, 160);
+            }
+            if (held & buttons::JUMP) {
+                if (--hold <= 0) {
+                    held &= ~buttons::JUMP;
+                    wait = span(1, 120);
+                }
+            } else if (--wait <= 0) {
+                held |= buttons::JUMP;
+                // Half of the jumps are held long enough for the highest.
+                hold = std::bernoulli_distribution(0.5)(random) ? span(40, 80) : span(1, 40);
+            }
+            return held;
+        }
+    };
+
     // Bookkeeping of the reached cells. The caller keeps what is needed to return to them.
     class Archive {
     public:
@@ -207,13 +244,15 @@ namespace platformer {
 
         // `distance` is to the finish. Replacing a cell keeps its place and its visits.
         void put(uint64_t key, uint64_t place, uint64_t sector, size_t cost, float distance, int stage,
-            Waiting waiting = {}, int operated = 0) {
+            Waiting waiting = {}, int operated = 0, std::pair<int, int> square = {}) {
             auto [cell, added] = m_cells.try_emplace(key, Cell{sector, cost});
             cell->second.cost = cost;
             cell->second.waiting = waiting;
             auto [it, newSector] = m_sectors.try_emplace(cell->second.sector, Sector{.distance = distance, .stage = stage});
             auto& home = it->second;
+            m_squares.insert(squareKey(square.first, square.second));
             if (newSector) {
+                home.square = square;
                 m_order.push_back(cell->second.sector);
             }
             if (added) {
@@ -268,8 +307,9 @@ namespace platformer {
             weights.clear();
             for (auto key : sector.cells) {
                 auto const& cell = m_cells.at(key);
-                // Waiting goes on where an earlier wait got to.
-                double value = wait ? waitWeight(cell) * (1 + cell.waiting.waited) : cell.live;
+                // Waiting goes on where an earlier wait got to. A jump can only begin where the player stands.
+                double value = wait ? waitWeight(cell) * (1 + cell.waiting.waited)
+                    : cell.live * (cell.waiting.standing ? 1 : AIRBORNE);
                 weights.push_back(value / (1 + cell.visits));
             }
             auto key = sector.cells[std::discrete_distribution<size_t>(weights.begin(), weights.end())(random)];
@@ -349,13 +389,18 @@ namespace platformer {
             float distance = 0;
             int stage = 0;
             int operated = 0;
+            std::pair<int, int> square{};
         };
 
         double weight(Sector const& sector, bool greedy, bool staged) const {
             if (sector.live == 0) {
                 return 0;
             }
-            double weight = 1.0 / (1 + sector.picks);
+            // The edge of what has been explored leads further than its middle.
+            auto [x, y] = sector.square;
+            int open = !m_squares.contains(squareKey(x - 1, y)) + !m_squares.contains(squareKey(x + 1, y)) +
+                !m_squares.contains(squareKey(x, y + 1));
+            double weight = (1.0 + open) / (1 + sector.picks);
             if (greedy) {
                 weight *= std::exp(-(sector.distance - m_closest) / GOAL_SCALE);
             }
@@ -365,6 +410,12 @@ namespace platformer {
             return weight;
         }
 
+        static int64_t squareKey(int x, int y) {
+            return (static_cast<int64_t>(x) << 32) ^ static_cast<uint32_t>(y);
+        }
+
+        // The squares of the level some cell lies in, whatever the progress there.
+        std::unordered_set<int64_t> m_squares;
         std::unordered_map<uint64_t, Cell> m_cells;
         std::unordered_map<uint64_t, Sector> m_sectors;
         // Cells per place.

@@ -12,8 +12,10 @@ namespace solver::detail {
         constexpr int CHECKPOINT_ID = 2063;
         constexpr int SPAWN_TRIGGER_ID = 1268;
         constexpr int TELEPORT_TRIGGER_ID = 3022;
-        // An exploration that finds nothing new for this many decisions (2 s) is abandoned.
-        constexpr size_t IDLE_LIMIT = 240;
+        // An exploration that finds nothing new for this many decisions (1.5 s) is abandoned.
+        constexpr size_t IDLE_LIMIT = 180;
+        // Most runs are made of whole moves; the rest flip buttons independently, which suits ships and waves.
+        constexpr double MOVE_RUNS = 0.75;
         // Decisions between the checkpoints of one run: making them is a large part of the cost.
         constexpr size_t CELL_GAP = 12;
         // Of all the simulation, waiting runs get at most this share.
@@ -74,7 +76,13 @@ namespace solver::detail {
             float startDistance = 0;
             CCPoint closestAt;
             float highest = 0;
+            // What the player has managed: the height stood at last, the highest one, and the highest jump.
+            float ground = 0;
+            float highestGround = 0;
+            float highestJump = 0;
             double turnChance = TURN_CHANCES[1];
+            bool useMoves = true;
+            platformer::Moves moves;
             Clock::time_point reported = Clock::now();
             // Deaths since the last report, by object and place.
             std::map<std::string, int> deaths;
@@ -145,7 +153,8 @@ namespace solver::detail {
             }
         }
 
-        // Walls and spikes outside of any group stay where they are; anything grouped may move or vanish.
+        // Walls and spikes outside of any group stay where they are; anything grouped may move or vanish, and
+        // passable blocks let a jump through from below.
         void buildField(PlayLayer* layer, std::vector<EffectGameObject*> const& spawners,
             std::vector<platformer::Rect> const& finishes) {
             float width = 0;
@@ -158,7 +167,7 @@ namespace solver::detail {
             for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
                 auto type = object->getType();
                 if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && object->m_groupCount == 0 &&
-                    !object->m_isNoTouch) {
+                    !object->m_isNoTouch && !object->m_isPassable) {
                     search.field.block(rectOf(object));
                 } else if (object->m_objectID == TELEPORT_TRIGGER_ID) {
                     auto* teleport = static_cast<EffectGameObject*>(object);
@@ -270,7 +279,8 @@ namespace solver::detail {
                 search.movedAtFront = 0;
             }
             search.archive.put(key, place, sector, k, distance, static_cast<int>(search.touched.size()),
-                {layer->m_player1->m_isOnGround, pending(layer), waited}, static_cast<int>(search.operated.size()));
+                {layer->m_player1->m_isOnGround, pending(layer), waited}, static_cast<int>(search.operated.size()),
+                {static_cast<int>(position.x / platformer::SECTOR), static_cast<int>(position.y / platformer::SECTOR)});
             s.best = std::max(s.best, platformerPercent());
             for (auto forgotten : search.archive.evict(MAX_CHECKPOINTS)) {
                 auto& cell = s.cells.at(forgotten);
@@ -310,6 +320,8 @@ namespace solver::detail {
                 s.best, archive.closest(), search.closestAt.x, search.closestAt.y, search.highest, archive.stage(),
                 search.checkpoints.size(), collectedCoins());
             auto [spawns, moves] = underWay(layer);
+            log::info("platformer:   highest jump {:.0f} from the ground under it, highest ground stood on y {:.0f}",
+                search.highestJump, search.highestGround);
             log::info("platformer:   {} of {} switches set off by the running attempt", search.operated.size(),
                 search.switches.size());
             log::info("platformer:   {} waiting runs, the longest {:.0f}s; now under way: {} spawns, {} moves", search.waits,
@@ -386,6 +398,13 @@ namespace solver::detail {
             return true;
         }
         s.lastDecision = k;
+        auto* player = layer->m_player1;
+        if (player->m_isOnGround) {
+            search.ground = player->m_position.y;
+            search.highestGround = std::max(search.highestGround, search.ground);
+        } else if (search.ground > 0) {
+            search.highestJump = std::max(search.highestJump, player->m_position.y - search.ground);
+        }
         if (k > s.base) {
             std::array players{motionOf(layer->m_player1), motionOf(layer->m_player2)};
             size_t count = layer->m_gameState.m_isDualMode ? 2 : 1;
@@ -430,6 +449,7 @@ namespace solver::detail {
             }
         }
         s.want = search.waiting ? 0
+            : search.useMoves ? search.moves.next(s.want, s.random)
             : platformer::nextHeld(s.want, {s.pressChance, s.releaseChance, search.turnChance}, s.random);
         return true;
     }
@@ -503,6 +523,14 @@ namespace solver::detail {
         }
         std::uniform_int_distribution<size_t> turn(0, TURN_CHANCES.size() - 1);
         search.turnChance = TURN_CHANCES[turn(s.random)];
+        search.useMoves = std::bernoulli_distribution(MOVE_RUNS)(s.random);
+        search.moves = {};
+        // Where the run stands now is not where the last one stood.
+        search.ground = 0;
+        // A cell taken in the middle of a jump holds on for a while.
+        if (s.want & buttons::JUMP) {
+            search.moves.hold = std::uniform_int_distribution<int>(1, 40)(s.random);
+        }
     }
 
     void platformerFinished(PlayLayer* layer) {
