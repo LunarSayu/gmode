@@ -157,12 +157,12 @@ TEST(platformer_archive_waits_on_the_ground_with_something_under_way) {
     Archive archive;
     std::mt19937_64 random{1};
     archive.put(1, 1, 1, 10, 100, 0, {.standing = false, .pending = true});
-    CHECK(!archive.pick(random, false, true));
+    CHECK(!archive.pick(random, 0, true));
     archive.put(2, 2, 2, 10, 100, 0, {.standing = true, .pending = true, .waited = 2});
     archive.put(3, 3, 3, 10, 100, 0, {.standing = true, .pending = false});
     int chosen = 0;
     for (int i = 0; i < 100; ++i) {
-        chosen += archive.pick(random, false, true) == 2;
+        chosen += archive.pick(random, 0, true) == 2;
     }
     CHECK(chosen > 80);
     CHECK(archive.waited(2) == 2);
@@ -217,4 +217,31 @@ TEST(platformer_distance_stays_out_from_under_the_floor) {
     field.sealBelowFloors();
     field.solve({{15, 165, 45, 195}});
     CHECK(field.at(285, 165) == DistanceField::UNREACHABLE);
+}
+
+TEST(platformer_keys_tell_what_has_been_operated) {
+    Motion player{.x = 105, .y = 45};
+    std::array players{player};
+    uint64_t first = 0;
+    platformer::addOperated(first, 3);
+    platformer::addOperated(first, 8);
+    uint64_t second = 0;
+    platformer::addOperated(second, 8);
+    platformer::addOperated(second, 3);
+    CHECK(first == second);
+    CHECK(platformer::cellKey(players, 0, {}) != platformer::cellKey(players, 0, {.operated = first}));
+    CHECK(platformer::spotKey(player, {}) != platformer::spotKey(player, {.operated = first}));
+    CHECK(platformer::sectorKey(player, {}) != platformer::sectorKey(player, {.operated = first}));
+}
+
+TEST(platformer_archive_prefers_operated_ways_when_stuck) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    archive.put(1, 1, 1, 10, 100, 0);
+    archive.put(2, 2, 2, 10, 100, 0, {}, 3);
+    int plain = 0;
+    for (int i = 0; i < 100; ++i) {
+        plain += archive.pick(random, platformer::STUCK_PATIENCE + 1) == 1;
+    }
+    CHECK(plain < 30);
 }
