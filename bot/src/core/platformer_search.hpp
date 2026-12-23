@@ -107,6 +107,17 @@ namespace platformer {
         state += hash;
     }
 
+    // Where the player is, however they move there: only a new spot shows that a run still explores.
+    inline uint64_t spotKey(Motion const& p, Progress const& progress) {
+        uint64_t key = 0;
+        mix(key, step(p.x, CELL_WIDTH));
+        mix(key, step(p.y, CELL_HEIGHT));
+        mix(key, p.kind);
+        mix(key, progress.waited);
+        mixProgress(key, progress);
+        return key;
+    }
+
     // `level` is the state gathered by addState.
     inline uint64_t cellKey(std::span<Motion const> players, buttons::Mask held, Progress const& progress,
         uint64_t level = 0) {
@@ -182,8 +193,7 @@ namespace platformer {
         }
 
         // `distance` is to the finish. Replacing a cell keeps its place and its visits.
-        // True if the place is new.
-        bool put(uint64_t key, uint64_t place, uint64_t sector, size_t cost, float distance, int stage,
+        void put(uint64_t key, uint64_t place, uint64_t sector, size_t cost, float distance, int stage,
             Waiting waiting = {}) {
             auto [cell, added] = m_cells.try_emplace(key, Cell{sector, cost});
             cell->second.cost = cost;
@@ -193,10 +203,9 @@ namespace platformer {
             if (newSector) {
                 m_order.push_back(cell->second.sector);
             }
-            bool newPlace = false;
             if (added) {
                 home.cells.push_back(key);
-                newPlace = ++m_places[place] == 1;
+                ++m_places[place];
             }
             if (added || !cell->second.live) {
                 cell->second.live = true;
@@ -206,7 +215,6 @@ namespace platformer {
             home.distance = std::min(home.distance, distance);
             m_closest = std::min(m_closest, distance);
             m_stage = std::max(m_stage, stage);
-            return newPlace;
         }
 
         // A live cell to explore from, counted as visited. A run that is to wait there only takes cells

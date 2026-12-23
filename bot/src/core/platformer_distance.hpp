@@ -53,6 +53,20 @@ namespace platformer {
             }
         }
 
+        // Where a level has a floor of its own, what lies under it is outside: the player cannot get there,
+        // though the game's ground would lead anywhere. Call after blocking, before solving.
+        void sealBelowFloors() {
+            for (int x = 0; x < m_width; ++x) {
+                int lowest = 0;
+                while (lowest < m_height && !m_blocked[lowest * m_width + x]) {
+                    ++lowest;
+                }
+                for (int y = 0; y < lowest && lowest < m_height; ++y) {
+                    m_blocked[y * m_width + x] = true;
+                }
+            }
+        }
+
         // A teleport from one point to another.
         void link(float fromX, float fromY, float toX, float toY) {
             m_links.emplace(index(toX, toY), index(fromX, fromY));
