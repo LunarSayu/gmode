@@ -15,9 +15,9 @@ namespace solver::detail {
         // GATE_PATIENCE misses drop it as decoration or a trap off the route.
         constexpr float GATE_PROOF = 900;
         constexpr int GATE_PATIENCE = 1000;
-        // Portals this far above or below the player are out of its reach: usually parts of triggers stored off the
-        // route. Some levels do lead there, so they get a few tries as well.
-        constexpr float GATE_FAR = 600;
+        // Portals this far above or below the player are off the screen: on another floor of a level that turns back,
+        // or parts stored off the route. They still get a few tries.
+        constexpr float GATE_FAR = 350;
         constexpr int GATE_FAR_PATIENCE = 50;
         // A source counts as passed this far behind the player: what it triggers may act a few ticks later.
         constexpr float SOURCE_GRACE = 90;
