@@ -1,0 +1,137 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <queue>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// How far the finish is from every point of a level, going around walls instead of through them.
+namespace platformer {
+    struct Rect {
+        float left;
+        float bottom;
+        float right;
+        float top;
+    };
+
+    class DistanceField {
+    public:
+        static constexpr float TILE = 30;
+        // A tile with nothing to stand on within this many tiles below costs AIR_COST times more: jumps are
+        // short, so the way along floors counts and not the one through the open sky.
+        static constexpr int JUMP_HEIGHT = 4;
+        static constexpr float AIR_COST = 4;
+        static constexpr float UNREACHABLE = std::numeric_limits<float>::infinity();
+
+        DistanceField() = default;
+
+        DistanceField(float width, float height)
+            : m_width(tile(width) + 1), m_height(tile(height) + 1), m_blocked(m_width * m_height),
+              m_distance(m_width * m_height, UNREACHABLE) {}
+
+        // Blocks the tiles whose center the rect covers.
+        void block(Rect const& rect) {
+            for (int y = std::max(tile(rect.bottom), 0); y <= std::min(tile(rect.top), m_height - 1); ++y) {
+                for (int x = std::max(tile(rect.left), 0); x <= std::min(tile(rect.right), m_width - 1); ++x) {
+                    float cx = (x + 0.5f) * TILE;
+                    float cy = (y + 0.5f) * TILE;
+                    if (cx >= rect.left && cx <= rect.right && cy >= rect.bottom && cy <= rect.top) {
+                        m_blocked[y * m_width + x] = true;
+                    }
+                }
+            }
+        }
+
+        // A teleport from one point to another.
+        void link(float fromX, float fromY, float toX, float toY) {
+            m_links.emplace(index(toX, toY), index(fromX, fromY));
+        }
+
+        void solve(std::vector<Rect> const& finishes) {
+            std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<>> queue;
+            auto reach = [&](int at, float distance) {
+                if (distance < m_distance[at]) {
+                    m_distance[at] = distance;
+                    queue.emplace(distance, at);
+                }
+            };
+            for (auto const& rect : finishes) {
+                for (int y = std::max(tile(rect.bottom), 0); y <= std::min(tile(rect.top), m_height - 1); ++y) {
+                    for (int x = std::max(tile(rect.left), 0); x <= std::min(tile(rect.right), m_width - 1); ++x) {
+                        reach(y * m_width + x, 0);
+                    }
+                }
+            }
+            while (!queue.empty()) {
+                auto [distance, at] = queue.top();
+                queue.pop();
+                if (distance > m_distance[at]) {
+                    continue;
+                }
+                int x = at % m_width;
+                int y = at / m_width;
+                auto step = [&](int to) {
+                    if (!m_blocked[to]) {
+                        reach(to, distance + (supported(to) ? TILE : TILE * AIR_COST));
+                    }
+                };
+                if (x > 0) step(at - 1);
+                if (x + 1 < m_width) step(at + 1);
+                if (y > 0) step(at - m_width);
+                if (y + 1 < m_height) step(at + m_width);
+                for (auto [it, end] = m_links.equal_range(at); it != end; ++it) {
+                    reach(it->second, distance + TILE);
+                }
+            }
+        }
+
+        // UNREACHABLE if there is no way from around the point.
+        float at(float x, float y) const {
+            if (m_distance.empty()) {
+                return UNREACHABLE;
+            }
+            float best = m_distance[index(x, y)];
+            if (best != UNREACHABLE) {
+                return best;
+            }
+            // Slopes and half blocks leave the player in a blocked tile.
+            for (float dx : {-TILE, 0.f, TILE}) {
+                for (float dy : {-TILE, 0.f, TILE}) {
+                    best = std::min(best, m_distance[index(x + dx, y + dy)] + TILE);
+                }
+            }
+            return best;
+        }
+
+    private:
+        static int tile(float position) {
+            return static_cast<int>(std::floor(position / TILE));
+        }
+
+        int index(float x, float y) const {
+            return std::clamp(tile(y), 0, m_height - 1) * m_width + std::clamp(tile(x), 0, m_width - 1);
+        }
+
+        // Below the level is the ground.
+        bool supported(int at) const {
+            for (int i = 1; i <= JUMP_HEIGHT; ++i) {
+                int below = at - i * m_width;
+                if (below < 0 || m_blocked[below]) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        int m_width = 0;
+        int m_height = 0;
+        std::vector<bool> m_blocked;
+        std::vector<float> m_distance;
+        // Teleport exit to the tiles leading there.
+        std::unordered_multimap<int, int> m_links;
+    };
+}

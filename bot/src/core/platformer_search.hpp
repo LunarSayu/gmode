@@ -16,22 +16,31 @@
 // next, which to forget, and how the random buttons change.
 namespace platformer {
     // States closer than this are the same cell; cells are picked by sector first, so that every
-    // part of the level gets explored however many cells it holds.
-    inline constexpr float CELL = 20;
+    // part of the level gets explored however many cells it holds. Each cell costs a checkpoint, so
+    // they are no finer than finding the way needs.
+    inline constexpr float CELL_WIDTH = 40;
+    inline constexpr float CELL_HEIGHT = 30;
     inline constexpr float SECTOR = 160;
     // Slower than this counts as standing still.
     inline constexpr double MOVING = 0.5;
-    // Half of the picks favor sectors near the finish and past more level checkpoints.
-    inline constexpr double GOAL_PULL = 3;
-    inline constexpr double GOAL_SCALE = 450;
-    inline constexpr double STAGE_FALLOFF = 3;
+    // Most picks favor sectors near the finish: this much farther is e times less likely.
+    inline constexpr double GREEDY = 0.8;
+    inline constexpr double GOAL_SCALE = 500;
+    // Sectors short of the latest level checkpoint are this much less likely.
+    inline constexpr double STAGE_FALLOFF = 20;
+    // Once stuck the distance may be misleading and the checkpoint a side path: more picks ignore them.
+    inline constexpr double STUCK_GREEDY = 0.4;
+    // Solids and hazards this near a cell are part of it, told apart once moved this far: a door halfway
+    // open is not the closed one, and waiting for it has to lead to new cells.
+    inline constexpr float NEAR_X = 150;
+    inline constexpr float NEAR_Y = 120;
+    inline constexpr float MOVE_STEP = 15;
 
     struct Motion {
         float x = 0;
         float y = 0;
         double xVelocity = 0;
         double yVelocity = 0;
-        bool onGround = false;
         int kind = 0;  // game mode, size and gravity
     };
 
@@ -61,17 +70,50 @@ namespace platformer {
         mix(hash, progress.stage);
     }
 
-    inline uint64_t cellKey(std::span<Motion const> players, buttons::Mask held, Progress const& progress) {
+    // A solid or hazard that triggers can move or switch off.
+    struct Movable {
+        float x = 0;
+        float y = 0;
+        float startX = 0;
+        float startY = 0;
+        bool disabled = false;
+    };
+
+    // Adds object `index` to the state of the level around the player's cell, unless it is away from there
+    // or where the level put it. The order of the calls does not matter.
+    inline void addState(uint64_t& state, size_t index, Movable const& object, Motion const& player) {
+        float x = (step(player.x, CELL_WIDTH) + 0.5f) * CELL_WIDTH;
+        float y = (step(player.y, CELL_HEIGHT) + 0.5f) * CELL_HEIGHT;
+        if (std::abs(object.x - x) > NEAR_X || std::abs(object.y - y) > NEAR_Y) {
+            return;
+        }
+        auto moveX = static_cast<int64_t>(std::round((object.x - object.startX) / MOVE_STEP));
+        auto moveY = static_cast<int64_t>(std::round((object.y - object.startY) / MOVE_STEP));
+        if (moveX == 0 && moveY == 0 && !object.disabled) {
+            return;
+        }
+        uint64_t hash = 0;
+        mix(hash, static_cast<int64_t>(index) + 1);
+        mix(hash, moveX);
+        mix(hash, moveY);
+        mix(hash, object.disabled);
+        state += hash;
+    }
+
+    // `level` is the state gathered by addState.
+    inline uint64_t cellKey(std::span<Motion const> players, buttons::Mask held, Progress const& progress,
+        uint64_t level = 0) {
         uint64_t key = 0;
+        mix(key, static_cast<int64_t>(level));
         for (auto const& p : players) {
-            mix(key, step(p.x, CELL));
-            mix(key, step(p.y, CELL));
+            mix(key, step(p.x, CELL_WIDTH));
+            mix(key, step(p.y, CELL_HEIGHT));
             mix(key, direction(p.xVelocity));
             mix(key, direction(p.yVelocity));
-            mix(key, p.onGround);
             mix(key, p.kind);
         }
-        mix(key, held);
+        // Where the walk keys stand shows in the velocity; a held jump acts later, on orbs.
+        mix(key, held & buttons::JUMP);
         mixProgress(key, progress);
         return key;
     }
@@ -115,7 +157,7 @@ namespace platformer {
         // A cell worth storing: not seen yet, or reached in clearly fewer decisions than before.
         bool wants(uint64_t key, size_t cost) const {
             auto it = m_cells.find(key);
-            return it == m_cells.end() || cost + std::max<size_t>(60, it->second.cost / 10) < it->second.cost;
+            return it == m_cells.end() || cost + std::max<size_t>(120, it->second.cost / 5) < it->second.cost;
         }
 
         // `distance` is to the finish. Replacing a cell keeps its place and its visits.
@@ -141,15 +183,15 @@ namespace platformer {
         }
 
         // A live cell to explore from, counted as visited. Empty if there is none.
-        std::optional<uint64_t> pick(std::mt19937_64& random) {
+        std::optional<uint64_t> pick(std::mt19937_64& random, bool stuck = false) {
             if (m_live == 0) {
                 return std::nullopt;
             }
-            bool greedy = std::bernoulli_distribution(0.5)(random);
+            bool greedy = std::bernoulli_distribution(stuck ? STUCK_GREEDY : GREEDY)(random);
             std::vector<double> weights;
             weights.reserve(m_order.size());
             for (auto key : m_order) {
-                weights.push_back(weight(m_sectors.at(key), greedy));
+                weights.push_back(weight(m_sectors.at(key), greedy, greedy || !stuck));
             }
             auto& sector = m_sectors.at(m_order[std::discrete_distribution<size_t>(weights.begin(), weights.end())(random)]);
             weights.clear();
@@ -163,23 +205,25 @@ namespace platformer {
             return key;
         }
 
-        // Over `limit` live cells, forgets the most visited down to 80% of it, sparing the last
-        // one of each sector while it can. Returns the forgotten keys.
+        // Over `limit` live cells, forgets down to 80% of it those visited most and left behind,
+        // sparing the last one of each sector while it can. Returns the forgotten keys.
         std::vector<uint64_t> evict(size_t limit) {
             std::vector<uint64_t> forgotten;
             if (m_live <= limit) {
                 return forgotten;
             }
-            std::vector<std::pair<int, uint64_t>> candidates;
+            std::vector<std::pair<double, uint64_t>> candidates;
             for (auto const& [key, cell] : m_cells) {
                 if (cell.live) {
-                    candidates.emplace_back(cell.visits, key);
+                    auto const& home = m_sectors.at(cell.sector);
+                    double behind = (home.distance - m_closest) / GOAL_SCALE + 20 * (m_stage - home.stage);
+                    candidates.emplace_back(cell.visits + behind, key);
                 }
             }
             std::ranges::sort(candidates, std::greater{});
             size_t target = limit - limit / 5;
             for (bool spare : {true, false}) {
-                for (auto [visits, key] : candidates) {
+                for (auto [score, key] : candidates) {
                     if (m_live <= target) {
                         return forgotten;
                     }
@@ -219,13 +263,15 @@ namespace platformer {
             int stage = 0;
         };
 
-        double weight(Sector const& sector, bool greedy) const {
+        double weight(Sector const& sector, bool greedy, bool staged) const {
             if (sector.live == 0) {
                 return 0;
             }
             double weight = 1.0 / (1 + sector.picks);
             if (greedy) {
-                weight *= 1 + GOAL_PULL * std::exp(-(sector.distance - m_closest) / GOAL_SCALE);
+                weight *= std::exp(-(sector.distance - m_closest) / GOAL_SCALE);
+            }
+            if (staged) {
                 weight /= std::pow(STAGE_FALLOFF, std::min(m_stage - sector.stage, 2));
             }
             return weight;

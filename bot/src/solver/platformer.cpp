@@ -1,4 +1,5 @@
 #include "platformer.hpp"
+#include "../core/platformer_distance.hpp"
 #include "../core/platformer_search.hpp"
 #include "goals.hpp"
 #include "respawn.hpp"
@@ -9,19 +10,39 @@ namespace solver::detail {
     namespace {
         constexpr int END_TRIGGER_ID = 3600;
         constexpr int CHECKPOINT_ID = 2063;
-        // An exploration that finds nothing new for this many decisions (3 s) is abandoned.
-        constexpr size_t IDLE_LIMIT = 360;
+        constexpr int SPAWN_TRIGGER_ID = 1268;
+        constexpr int TELEPORT_TRIGGER_ID = 3022;
+        // An exploration that finds nothing new for this many decisions (2 s) is abandoned.
+        constexpr size_t IDLE_LIMIT = 240;
+        // Decisions between the checkpoints of one run: making them is a large part of the cost.
+        constexpr size_t CELL_GAP = 12;
+        // Attempts without getting nearer to the finish before the search counts as stuck.
+        constexpr int STUCK_PATIENCE = 400;
         // A checkpoint takes up to half a megabyte.
         constexpr size_t MAX_CHECKPOINTS = 3000;
         // Now and then a run begins at the level start: every cell may be a dead end.
         constexpr double FROM_START = 0.02;
         constexpr std::array<double, 3> TURN_CHANCES{0.005, 0.02, 0.06};
         constexpr double REPORT_EVERY = 15;
+        // The run from the start may finish this much later than the search did (2 s).
+        constexpr unsigned VERIFY_MARGIN = 960;
 
         struct Search {
             platformer::Archive archive;
+            // Where the player finishes, and the way there from everywhere. Without a way from the start
+            // the straight line stands in for it.
             std::vector<CCPoint> finish;
+            platformer::DistanceField field;
+            bool useField = false;
+            // Progress of the playback when the search reached the finish, and the attempt that last got nearer.
+            unsigned finishFrame = 0;
+            float nearest = platformer::DistanceField::UNREACHABLE;
+            int advancedAt = 0;
             std::vector<GameObject*> checkpoints;
+            // Grouped solids and hazards: what may open or close the way.
+            std::vector<GameObject*> movables;
+            // How far one of them was seen to move near the nearest point, to tell a door that never opens.
+            float movedAtFront = 0;
             // Level checkpoints touched by the running exploration, and by the way to each cell.
             std::vector<GameObject*> touched;
             std::unordered_map<uint64_t, std::vector<GameObject*>> touchedBy;
@@ -35,18 +56,93 @@ namespace solver::detail {
             int idled = 0;
             int shortened = 0;
             int mismatches = 0;
+            // The run from the start has already been reported to differ.
+            bool strayed = false;
         };
 
         Search search;
 
-        // The distance to the nearest end trigger. 0 if the level has none.
+        // The distance to the nearest finish. 0 if the level has none.
         float distanceToFinish(CCPoint position) {
-            float best = 0;
+            float straight = 0;
             for (auto const& finish : search.finish) {
                 float distance = ccpDistance(position, finish);
-                best = best == 0 ? distance : std::min(best, distance);
+                straight = straight == 0 ? distance : std::min(straight, distance);
             }
-            return best;
+            if (!search.useField) {
+                return straight;
+            }
+            float way = search.field.at(position.x, position.y);
+            // Off every known way: worse than the start.
+            return way != platformer::DistanceField::UNREACHABLE ? way : search.startDistance + straight;
+        }
+
+        platformer::Rect rectOf(GameObject* object) {
+            auto rect = object->getObjectRect();
+            return {rect.getMinX(), rect.getMinY(), rect.getMaxX(), rect.getMaxY()};
+        }
+
+        bool inGroup(GameObject* object, int group) {
+            for (int i = 0; object->m_groups && i < object->m_groupCount; ++i) {
+                if ((*object->m_groups)[i] == group) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Triggers are often fired by others: what the player has to reach is the touch trigger at the start of
+        // that chain, which may lie far from the trigger itself.
+        void addSources(std::vector<EffectGameObject*> const& spawners, EffectGameObject* trigger,
+            std::vector<EffectGameObject*>& sources, int depth = 0) {
+            if (trigger->m_isTouchTriggered) {
+                sources.push_back(trigger);
+                return;
+            }
+            if (!trigger->m_isSpawnTriggered || depth > 4) {
+                return;
+            }
+            for (auto* spawner : spawners) {
+                if (inGroup(trigger, spawner->m_targetGroupID)) {
+                    addSources(spawners, spawner, sources, depth + 1);
+                }
+            }
+        }
+
+        // Walls and spikes outside of any group stay where they are; anything grouped may move or vanish.
+        void buildField(PlayLayer* layer, std::vector<EffectGameObject*> const& spawners,
+            std::vector<platformer::Rect> const& finishes) {
+            float width = 0;
+            float height = 0;
+            for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+                width = std::max(width, object->getPositionX());
+                height = std::max(height, object->getPositionY());
+            }
+            search.field = {width + 300, height + 300};
+            for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+                auto type = object->getType();
+                if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && object->m_groupCount == 0 &&
+                    !object->m_isNoTouch) {
+                    search.field.block(rectOf(object));
+                } else if (object->m_objectID == TELEPORT_TRIGGER_ID) {
+                    auto* teleport = static_cast<EffectGameObject*>(object);
+                    std::vector<EffectGameObject*> sources;
+                    addSources(spawners, teleport, sources);
+                    for (auto* target : CCArrayExt<GameObject*>(layer->m_objects)) {
+                        if (!inGroup(target, teleport->m_targetGroupID)) {
+                            continue;
+                        }
+                        for (auto* source : sources) {
+                            search.field.link(source->getPositionX(), source->getPositionY(), target->getPositionX(),
+                                target->getPositionY());
+                            log::info("platformer: teleport from {:.0f},{:.0f} to {:.0f},{:.0f}", source->getPositionX(),
+                                source->getPositionY(), target->getPositionX(), target->getPositionY());
+                        }
+                        break;
+                    }
+                }
+            }
+            search.field.solve(finishes);
         }
 
         platformer::Motion motionOf(PlayerObject* p) {
@@ -55,7 +151,26 @@ namespace solver::detail {
                               p->m_isSwing, p->m_isUpsideDown, p->m_vehicleSize < 1, p->m_isSideways}) {
                 kind = kind << 1 | flag;
             }
-            return {p->m_position.x, p->m_position.y, p->m_platformerXVelocity, p->m_yVelocity, p->m_isOnGround, kind};
+            return {p->m_position.x, p->m_position.y, p->m_platformerXVelocity, p->m_yVelocity, kind};
+        }
+
+        // What the solids around the player look like now, and how far the furthest moved of them is.
+        std::pair<uint64_t, float> levelState(platformer::Motion const& player) {
+            uint64_t state = 0;
+            float moved = 0;
+            for (size_t i = 0; i < search.movables.size(); ++i) {
+                auto* object = search.movables[i];
+                auto now = object->getRealPosition();
+                auto start = object->m_startPosition;
+                platformer::Movable movable{now.x, now.y, static_cast<float>(start.x), static_cast<float>(start.y),
+                    object->m_isGroupDisabled};
+                uint64_t before = state;
+                platformer::addState(state, i, movable, player);
+                if (state != before) {
+                    moved = std::max(moved, ccpDistance(now, start));
+                }
+            }
+            return {state, moved};
         }
 
         void addCell(PlayLayer* layer, uint64_t key, uint64_t sector, size_t k) {
@@ -84,6 +199,8 @@ namespace solver::detail {
                 .held = s.held,
                 .nextGate = 0,
                 .position = position,
+                .items = itemScore(layer),
+                .heading = heading(layer->m_player1),
             });
             search.touchedBy[key] = search.touched;
 
@@ -92,6 +209,11 @@ namespace solver::detail {
                 search.closestAt = position;
             }
             search.highest = std::max(search.highest, position.y);
+            if (distance + platformer::DistanceField::TILE < search.nearest) {
+                search.nearest = distance;
+                search.advancedAt = s.attempts;
+                search.movedAtFront = 0;
+            }
             search.archive.put(key, sector, k, distance, static_cast<int>(search.touched.size()));
             s.best = std::max(s.best, platformerPercent());
             for (auto forgotten : search.archive.evict(MAX_CHECKPOINTS)) {
@@ -110,6 +232,8 @@ namespace solver::detail {
             log::info("platformer: {:.0f}s, {} attempts ({} idled), {} cells ({} live, {} shortened), {} sectors",
                 secondsSince(s.started), s.attempts, search.idled, archive.size(), archive.live(), search.shortened,
                 archive.sectors());
+            log::info("platformer:   {} attempts since getting nearer; near that point solids have moved up to {:.0f}",
+                s.attempts - search.advancedAt, search.movedAtFront);
             log::info("platformer:   best {}%, {:.0f} from the finish at {:.0f},{:.0f}, highest y {:.0f}, level checkpoints {}/{}, coins {}",
                 s.best, archive.closest(), search.closestAt.x, search.closestAt.y, search.highest, archive.stage(),
                 search.checkpoints.size(), collectedCoins());
@@ -127,18 +251,48 @@ namespace solver::detail {
 
     void startPlatformer(PlayLayer* layer) {
         search = {};
+        std::vector<platformer::Rect> finishes;
+        std::vector<EffectGameObject*> spawners;
+        for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+            auto type = object->getType();
+            if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && object->m_groupCount > 0) {
+                search.movables.push_back(object);
+            } else if (object->m_objectID == SPAWN_TRIGGER_ID) {
+                spawners.push_back(static_cast<EffectGameObject*>(object));
+            }
+        }
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
             if (object->m_objectID == END_TRIGGER_ID) {
-                search.finish.push_back(object->getPosition());
                 log::info("platformer: end trigger at {:.0f},{:.0f}", object->getPositionX(), object->getPositionY());
+                std::vector<EffectGameObject*> sources;
+                addSources(spawners, static_cast<EffectGameObject*>(object), sources);
+                if (sources.empty()) {
+                    sources.push_back(static_cast<EffectGameObject*>(object));
+                }
+                for (auto* source : sources) {
+                    search.finish.push_back(source->getPosition());
+                    finishes.push_back(rectOf(source));
+                    log::info("platformer: finish at {:.0f},{:.0f}, object {}", source->getPositionX(),
+                        source->getPositionY(), source->m_objectID);
+                }
             } else if (object->m_objectID == CHECKPOINT_ID) {
                 search.checkpoints.push_back(object);
             }
         }
         auto start = layer->m_player1->m_position;
         search.startDistance = distanceToFinish(start);
-        log::info("platformer: start at {:.0f},{:.0f}, {:.0f} from the finish, {} level checkpoints", start.x, start.y,
-            search.startDistance, search.checkpoints.size());
+        if (!finishes.empty()) {
+            buildField(layer, spawners, finishes);
+            float way = search.field.at(start.x, start.y);
+            search.useField = way != platformer::DistanceField::UNREACHABLE;
+            if (search.useField) {
+                search.startDistance = way;
+            }
+        }
+        log::info("platformer: start at {:.0f},{:.0f}, {:.0f} from the finish {}, {} level checkpoints, {} movable solids",
+            start.x, start.y,
+            search.startDistance, search.useField ? "around the walls" : "in a straight line", search.checkpoints.size(),
+            search.movables.size());
     }
 
     bool platformerBoundary(PlayLayer* layer) {
@@ -150,11 +304,20 @@ namespace solver::detail {
         if (k > s.base) {
             std::array players{motionOf(layer->m_player1), motionOf(layer->m_player2)};
             size_t count = layer->m_gameState.m_isDualMode ? 2 : 1;
-            platformer::Progress progress{itemsHash(layer), s.coins ? collectedCoins() : 0,
-                static_cast<int>(search.touched.size())};
-            auto key = platformer::cellKey(std::span(players).first(count), s.held, progress);
+            auto items = itemsHash(layer);
+            if (s.coins) {
+                mixGoals(items, layer);
+            }
+            platformer::Progress progress{items, s.coins ? collectedCoins() : 0, static_cast<int>(search.touched.size())};
+            auto [level, moved] = levelState(players[0]);
+            if (ccpDistance(layer->m_player1->m_position, search.closestAt) < platformer::NEAR_X) {
+                search.movedAtFront = std::max(search.movedAtFront, moved);
+            }
+            auto key = platformer::cellKey(std::span(players).first(count), s.held, progress, level);
             if (search.archive.wants(key, k)) {
-                addCell(layer, key, platformer::sectorKey(players[0], progress), k);
+                if (k >= s.base + CELL_GAP) {
+                    addCell(layer, key, platformer::sectorKey(players[0], progress), k);
+                }
             } else if (++s.idle > IDLE_LIMIT) {
                 ++search.idled;
                 platformerRestart(layer);
@@ -195,7 +358,7 @@ namespace solver::detail {
         report();
         std::optional<uint64_t> key;
         if (!std::bernoulli_distribution(FROM_START)(s.random)) {
-            key = search.archive.pick(s.random);
+            key = search.archive.pick(s.random, s.attempts - search.advancedAt > STUCK_PATIENCE);
         }
         if (key) {
             returnTo(layer, s.cells.at(*key));
@@ -206,6 +369,33 @@ namespace solver::detail {
         }
         std::uniform_int_distribution<size_t> turn(0, TURN_CHANCES.size() - 1);
         search.turnChance = TURN_CHANCES[turn(s.random)];
+    }
+
+    void platformerFinished(PlayLayer* layer) {
+        search.finishFrame = layer->m_gameState.m_currentProgress;
+        log::info("platformer: reached the finish after {:.0f}s, {} attempts, {} cells; the path is {:.1f}s of play",
+            secondsSince(s.started), s.attempts, s.cells.size(), search.finishFrame / 480.0);
+    }
+
+    void platformerVerifyBoundary(PlayLayer* layer) {
+        unsigned frame = layer->m_gameState.m_currentProgress;
+        auto position = layer->m_player1->m_position;
+        while (s.nextAnchor < s.anchors.size() && s.anchors[s.nextAnchor].frame <= frame) {
+            auto const& anchor = s.anchors[s.nextAnchor++];
+            auto const& expected = anchor.cell->player1.m_position;
+            if (anchor.frame == frame && !search.strayed && ccpDistance(position, expected) > 1) {
+                search.strayed = true;
+                log::info("platformer: the run from the start left the found path at progress {}: {:.1f},{:.1f} instead of {:.1f},{:.1f}",
+                    frame, position.x, position.y, expected.x, expected.y);
+            }
+        }
+        // A run that went astray may never die.
+        if (frame > search.finishFrame + VERIFY_MARGIN) {
+            s.died = true;
+            s.cause = "did not reach the finish";
+            log::info("platformer: the run from the start did not reach the finish, it stopped at {:.0f},{:.0f}", position.x,
+                position.y);
+        }
     }
 
     int platformerPercent() {
