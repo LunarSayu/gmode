@@ -1,6 +1,7 @@
 #include "bot_tab.hpp"
 #include "gd_style.hpp"
 #include "mods_tab.hpp"
+#include "queue_tab.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
@@ -12,13 +13,17 @@ namespace {
     void draw() {
         // GD hides the system cursor inside levels, so ImGui draws its own there.
         ImGui::GetIO().MouseDrawCursor = PlayLayer::get() != nullptr;
-        ImGui::SetNextWindowSize({640, 480}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({640, 600}, ImGuiCond_FirstUseEver);
         ImGui::Begin("gmode", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);
         gd_style::title("gmode");
         ImGui::TextDisabled("%s - Home: скрыть/показать", Mod::get()->getVersion().toVString().c_str());
         if (ImGui::BeginTabBar("tabs")) {
             if (ImGui::BeginTabItem("Бот")) {
                 bot_tab::draw();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Автопрохождение")) {
+                queue_tab::draw();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Моды")) {
