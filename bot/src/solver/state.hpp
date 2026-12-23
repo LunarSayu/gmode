@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/buttons.hpp"
+#include "../core/classic_search.hpp"
 #include "../core/item_graph.hpp"
 #include "../macro.hpp"
 #include "../practice_fix.hpp"
@@ -12,6 +13,7 @@
 #include <array>
 #include <chrono>
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -20,9 +22,10 @@
 // Shared by the solver modules only; the rest of the mod uses solver.hpp.
 namespace solver::detail {
     using Clock = std::chrono::steady_clock;
+    using classic::DECISION;
+    using classic::mix;
+    using classic::Node;
 
-    // Held buttons may change every DECISION units of m_currentProgress (two physics ticks).
-    inline constexpr unsigned DECISION = 4;
     inline constexpr int KINDS = 1 << 10;
     inline constexpr int MAX_COINS = 3;
 
@@ -33,15 +36,6 @@ namespace solver::detail {
         int misses = 0;
         bool proven = false;
         bool dropped = false;
-    };
-
-    // A reached state and the inputs from its parent (or the level start) up to it.
-    struct Node {
-        int parent;
-        size_t decision;
-        unsigned frame;
-        uint64_t cell;
-        std::vector<macro::Input> inputs;
     };
 
     struct Cell {
@@ -60,6 +54,8 @@ namespace solver::detail {
         int items = 0;
         // Way the first player was going: 1 right, -1 left, 0 up or down in rotated gameplay.
         int heading = 1;
+        // Told apart from its neighbours only because the front stood still.
+        bool fine = false;
 
         int coinCount() const {
             return std::min(static_cast<int>(coins.size()), MAX_COINS);
@@ -116,6 +112,19 @@ namespace solver::detail {
         double pressChance = 0;
         double releaseChance = 0;
         size_t idle = 0;
+        // What the search does differently while the front stands still. `way` names what the running exploration
+        // does, `ways` counts for each the attempts and those that moved the front.
+        classic::Stall stall;
+        bool careful = false;
+        classic::DeepRuns deepRuns;
+        std::optional<classic::Retry> retry;
+        std::optional<classic::Steering> steering;
+        size_t nextScripted = 0;
+        size_t fineCells = 0;
+        size_t fineForgottenAt = 0;
+        int divergedRetries = 0;
+        std::string way = "plain";
+        std::map<std::string, std::array<int, 2>> ways;
         buttons::Mask want = 0;
         buttons::Mask held = 0;
         size_t lastDecision = SIZE_MAX;
@@ -161,10 +170,5 @@ namespace solver::detail {
 
     inline size_t decisionAt(GJBaseGameLayer* layer) {
         return layer->m_gameState.m_currentProgress / DECISION;
-    }
-
-    inline void mix(uint64_t& hash, int64_t value) {
-        hash = (hash ^ static_cast<uint64_t>(value)) * 0x9e3779b97f4a7c15;
-        hash ^= hash >> 29;
     }
 }
