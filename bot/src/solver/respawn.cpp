@@ -52,6 +52,11 @@ namespace solver::detail {
                 layer->resetLevel();
                 return;
             }
+            // The check from the start runs under the conditions of the playback, which resets everything.
+            if (s.phase == Phase::Verify) {
+                layer->resetLevel();
+                return;
+            }
             auto* all = std::exchange(layer->m_objects, s.changingObjects.data());
             layer->resetLevel();
             layer->m_objects = all;

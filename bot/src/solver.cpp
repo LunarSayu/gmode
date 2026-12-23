@@ -42,6 +42,7 @@ namespace {
         log::info("solver {}: {} attempts, {} cells, {} ticks in {:.1f}s", outcome == Outcome::Solved ? "solved" : "stopped",
             s.attempts, s.cells.size(), s.ticks, secondsSince(s.started));
         lastOutcome = outcome;
+        setHeld(layer, 0);
         s.active = false;
         releaseCells();
         layer->removeAllCheckpoints();

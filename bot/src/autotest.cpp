@@ -24,6 +24,7 @@ namespace {
     bool running = false;
     uint64_t probeTicks = 0;
     int probeFrames = 0;
+    int frames = 0;
     solver::Options options;
     int portalEvents = 0;
     std::map<std::string, double> profile;
@@ -43,6 +44,10 @@ namespace {
     int numberAfter(std::string const& text, char const* word) {
         auto at = text.find(word);
         return at == std::string::npos ? 0 : std::atoi(text.c_str() + at + std::strlen(word));
+    }
+
+    asp::fs::Path stopFile() {
+        return Mod::get()->getSaveDir() / "autotest-stop";
     }
 
     void endTest(char const* result) {
@@ -152,6 +157,12 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void update(float dt) {
         GJBaseGameLayer::update(dt);
+        // Creating the stop file ends a test early.
+        if (running && ++frames % 60 == 0 && asp::fs::exists(stopFile())) {
+            (void)asp::fs::removeFile(stopFile());
+            endTest("stopped by file");
+            return;
+        }
         if (running && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
         }

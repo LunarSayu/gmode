@@ -10,10 +10,16 @@ using namespace geode::prelude;
 using bot::Mode;
 
 namespace {
+    constexpr float TICK = 1.f / 240.f;
+    // After a hitch the level goes on slower instead of catching up.
+    constexpr float MAX_FRAME = 0.1f;
+
     struct State {
         Mode mode = Mode::Idle;
         macro::Macro macro;
         size_t next = 0;
+        // Playback time not simulated yet.
+        float time = 0;
         bool injecting = false;
         std::string status;
     };
@@ -71,6 +77,7 @@ void bot::play() {
     }
     s.macro = std::move(loaded).unwrap();
     s.mode = Mode::Playing;
+    s.time = 0;
     s.status = fmt::format("Воспроизведение: {} нажатий.", s.macro.inputs.size());
     level->resetLevelFromStart();
 }
@@ -100,6 +107,20 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
         if (s.mode == Mode::Recording) {
             s.macro.inputs.push_back({m_gameState.m_currentProgress, button, !isPlayer1, down});
+        }
+    }
+
+    // The solver checks its paths one tick per update. More ticks at once, as at 60 fps, let the camera and
+    // triggers lag behind the player, and some paths fail then.
+    void update(float dt) {
+        if (!isActive(this) || s.mode != Mode::Playing) {
+            GJBaseGameLayer::update(dt);
+            return;
+        }
+        s.time += std::min(dt, MAX_FRAME);
+        while (s.time >= TICK && isActive(this)) {
+            s.time -= TICK;
+            GJBaseGameLayer::update(TICK);
         }
     }
 

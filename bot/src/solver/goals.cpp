@@ -19,6 +19,9 @@ namespace solver::detail {
         // or parts stored off the route. They still get a few tries.
         constexpr float GATE_FAR = 350;
         constexpr int GATE_FAR_PATIENCE = 50;
+        // Without progress for GATE_STUCK attempts the gate at the front is a likely reason.
+        constexpr int GATE_STUCK = 2000;
+        constexpr int GATE_STUCK_PATIENCE = 150;
         // A source counts as passed this far behind the player: what it triggers may act a few ticks later.
         constexpr float SOURCE_GRACE = 90;
         // Where passing a coin may not lose it (turning gameplay, switches), this many runs ended for it without
@@ -352,13 +355,20 @@ namespace solver::detail {
             if (!judged || x <= gate.right) {
                 return;
             }
+            // Triggers switch portals off that belong to another pass of a level that turns back.
+            if (std::ranges::all_of(gate.portals, [](GameObject* portal) { return portal->m_isGroupDisabled; })) {
+                ++s.nextGate;
+                continue;
+            }
             s.died = true;
             s.cause = fmt::format("missed portal gate at x {:.0f} ({} portals, first id {} at y {:.0f})", gate.right,
                 gate.portals.size(), gate.portals.front()->m_objectID, gate.portals.front()->getPositionY());
             float y = layer->m_player1->m_position.y;
             bool outOfReach = std::ranges::none_of(gate.portals,
                 [&](GameObject* portal) { return std::abs(portal->getObjectRect().getMidY() - y) < GATE_FAR; });
-            if (!gate.proven && ++gate.misses >= (outOfReach ? GATE_FAR_PATIENCE : GATE_PATIENCE)) {
+            bool stuck = s.attempts - s.advancedAt > GATE_STUCK;
+            int patience = outOfReach ? GATE_FAR_PATIENCE : stuck ? GATE_STUCK_PATIENCE : GATE_PATIENCE;
+            if (!gate.proven && ++gate.misses >= patience) {
                 gate.dropped = true;
                 auto* portal = gate.portals.front();
                 log::info("solver: dropped the portal gate at {:.0f}%: {} portals, type {} at y {:.0f}, player at y {:.0f}",
