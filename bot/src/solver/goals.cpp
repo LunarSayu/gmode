@@ -15,6 +15,10 @@ namespace solver::detail {
         // GATE_PATIENCE misses drop it as decoration or a trap off the route.
         constexpr float GATE_PROOF = 900;
         constexpr int GATE_PATIENCE = 1000;
+        // Portals this far above or below the player are out of its reach: usually parts of triggers stored off the
+        // route. Some levels do lead there, so they get a few tries as well.
+        constexpr float GATE_FAR = 600;
+        constexpr int GATE_FAR_PATIENCE = 50;
         // A source counts as passed this far behind the player: what it triggers may act a few ticks later.
         constexpr float SOURCE_GRACE = 90;
         // Where passing a coin may not lose it (turning gameplay, switches), this many runs ended for it without
@@ -351,7 +355,10 @@ namespace solver::detail {
             s.died = true;
             s.cause = fmt::format("missed portal gate at x {:.0f} ({} portals, first id {} at y {:.0f})", gate.right,
                 gate.portals.size(), gate.portals.front()->m_objectID, gate.portals.front()->getPositionY());
-            if (!gate.proven && ++gate.misses >= GATE_PATIENCE) {
+            float y = layer->m_player1->m_position.y;
+            bool outOfReach = std::ranges::none_of(gate.portals,
+                [&](GameObject* portal) { return std::abs(portal->getObjectRect().getMidY() - y) < GATE_FAR; });
+            if (!gate.proven && ++gate.misses >= (outOfReach ? GATE_FAR_PATIENCE : GATE_PATIENCE)) {
                 gate.dropped = true;
                 auto* portal = gate.portals.front();
                 log::info("solver: dropped the portal gate at {:.0f}%: {} portals, type {} at y {:.0f}, player at y {:.0f}",
