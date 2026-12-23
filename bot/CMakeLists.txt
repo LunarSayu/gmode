@@ -6,6 +6,10 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 project(gmode VERSION 0.1.0)
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
+option(GMODE_AUTOTEST "Build the harness that runs the bot from a file (src/autotest.cpp)" OFF)
+if (NOT GMODE_AUTOTEST)
+    list(FILTER SOURCES EXCLUDE REGEX "/autotest\\.cpp$")
+endif()
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 
 if (NOT DEFINED ENV{GEODE_SDK})

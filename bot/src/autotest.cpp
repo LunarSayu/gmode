@@ -1,4 +1,4 @@
-// TEMP dev harness, not for commit: <save dir>/autotest with a main level id opens it and runs the solver.
+// Development harness, built only with `build.ps1 -Autotest`: <save dir>/autotest with a level id runs the solver.
 #include "bot.hpp"
 #include "solver.hpp"
 
@@ -6,16 +6,19 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/utils/general.hpp>
 #include <asp/fs/fs.hpp>
-#include <functional>
-#include <thread>
 
 using namespace geode::prelude;
 
 namespace {
     bool pending = false;
     bool playOnly = false;
-    int limitSeconds = 0;
+    bool probe = false;
+    bool quitAfter = false;
+    bool running = false;
+    uint64_t probeTicks = 0;
+    int probeFrames = 0;
     solver::Options options;
     int portalEvents = 0;
     std::map<std::string, double> profile;
@@ -25,6 +28,24 @@ namespace {
         auto start = std::chrono::steady_clock::now();
         call();
         profile[name] += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    }
+
+    // The levels shipped with the game: the classic ones, The Challenge and the platformer towers.
+    bool isMainLevel(int id) {
+        return id <= 22 || id == 3001 || (id >= 5001 && id <= 5004);
+    }
+
+    int numberAfter(std::string const& text, char const* word) {
+        auto at = text.find(word);
+        return at == std::string::npos ? 0 : std::atoi(text.c_str() + at + std::strlen(word));
+    }
+
+    void endTest(char const* result) {
+        running = false;
+        log::info("autotest: finished, {}", result);
+        if (quitAfter) {
+            Loader::get()->queueInMainThread([] { utils::game::exit(true); });
+        }
     }
 
     int countCoins(GJBaseGameLayer* layer) {
@@ -63,22 +84,18 @@ class $modify(AutotestMenu, MenuLayer) {
         options.coins = text.unwrap().find("coins") != std::string::npos;
         options.portals = text.unwrap().find("skip") == std::string::npos;
         playOnly = text.unwrap().find("play") != std::string::npos;
-        if (auto at = text.unwrap().find("limit"); at != std::string::npos) {
-            limitSeconds = std::atoi(text.unwrap().c_str() + at + 5);
-        }
+        options.timeLimit = numberAfter(text.unwrap(), "limit");
+        probe = text.unwrap().find("probe") != std::string::npos;
+        quitAfter = text.unwrap().find("quit") != std::string::npos;
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
-        for (int main = 1; main <= 22; ++main) {
-            auto* level = GameLevelManager::sharedState()->getMainLevel(main, true);
-            log::info("autotest: main {} {} normal {}%, coins {}", main, std::string(level->m_levelName),
-                level->m_normalPercent.value(), GameStatsManager::sharedState()->getCollectedCoinsForLevel(level));
-        }
         pending = true;
         Loader::get()->queueInMainThread([id] {
             auto* manager = GameLevelManager::sharedState();
-            auto* level = id > 1000 ? manager->getSavedLevel(id) : manager->getMainLevel(id, false);
+            auto* level = isMainLevel(id) ? manager->getMainLevel(id, false) : manager->getSavedLevel(id);
             if (!level) {
                 log::info("autotest: level {} is not saved locally", id);
                 pending = false;
+                endTest("no such level");
                 return;
             }
             log::info("autotest: opening {} '{}', data {} bytes", id, std::string(level->m_levelName), level->m_levelString.size());
@@ -100,30 +117,28 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         GJBaseGameLayer::gameEventTriggered(event, material, playerID);
     }
 
+    void processQueuedButtons(float dt, bool clearInputQueue) {
+        ++probeTicks;
+        GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
+    }
+
     void update(float dt) {
-        unsigned before = m_gameState.m_currentProgress;
         GJBaseGameLayer::update(dt);
-        if (!solver::active() && before < 2000 && m_gameState.m_currentProgress >= 2000) {
-            std::map<std::string, int> counts;
-            std::function<void(CCNode*)> visit = [&](CCNode* node) {
-                if (auto* object = typeinfo_cast<GameObject*>(node); object && (object->m_objectID == 44)) {
-                    auto* parent = node->getParent();
-                    counts[fmt::format("id {} in {} z {}", object->m_objectID, parent ? typeid(*parent).name() : "none", parent ? parent->getZOrder() : 0)]++;
-                }
-                for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) {
-                    visit(child);
-                }
-            };
-            visit(CCScene::get());
-            for (auto const& [name, count] : counts) {
-                log::info("autotest: scene has {} x {}", count, name);
-            }
-            int inObjects = 0;
-            for (auto* object : CCArrayExt<GameObject*>(m_objects)) {
-                inObjects += object->m_objectID == 44;
-            }
-            log::info("autotest: checkpoint array {}, objects {}, diamonds in m_objects {}",
-                PlayLayer::get()->m_checkpointArray->count(), m_objects->count(), inObjects);
+        if (running && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
+            endTest("no path found");
+        }
+        if (!running || !probe) {
+            return;
+        }
+        if (++probeFrames == 1) {
+            handleButton(true, static_cast<int>(PlayerButton::Right), true);
+        }
+        if (probeFrames % 30 == 0) {
+            log::info("autotest: probe frame {}, ticks {}, progress {}, step {}, x {:.2f}, level time {:.3f}", probeFrames, probeTicks,
+                m_gameState.m_currentProgress, m_gameState.m_commandIndex, m_player1->m_position.x, m_gameState.m_levelTime);
+        }
+        if (probeFrames == 600) {
+            endTest("probe done");
         }
     }
 
@@ -141,6 +156,9 @@ class $modify(AutotestPlay, PlayLayer) {
         log::info("autotest: completed, portal events {}, collected items coins {}; saved normal {}%, saved coins {}",
             portalEvents, collected,
             m_level->m_normalPercent.value(), GameStatsManager::sharedState()->getCollectedCoinsForLevel(m_level));
+        if (running) {
+            endTest("level completed");
+        }
     }
 
     void loadFromCheckpoint(CheckpointObject* checkpoint) {
@@ -164,16 +182,9 @@ class $modify(AutotestPlay, PlayLayer) {
         portalEvents = 0;
         if (pending) {
             pending = false;
-            Loader::get()->queueInMainThread([] { playOnly ? bot::play() : solver::start(options); });
-            if (limitSeconds > 0) {
-                std::thread([] {
-                    std::this_thread::sleep_for(std::chrono::seconds(limitSeconds));
-                    Loader::get()->queueInMainThread([] {
-                        if (solver::active()) {
-                            solver::stop();
-                        }
-                    });
-                }).detach();
+            running = true;
+            if (!probe) {
+                Loader::get()->queueInMainThread([] { playOnly ? bot::play() : solver::start(options); });
             }
         }
     }

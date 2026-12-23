@@ -5,7 +5,7 @@
 ## Мод в игре
 
 ```powershell
-E:\gmode\bot\build.ps1
+F:\gmode\bot\build.ps1
 ```
 
 Скрипт собирает мод (clang-cl + Ninja) и сам кладёт его в `geode/mods`. После сборки игру нужно перезапустить.
@@ -21,7 +21,7 @@ E:\gmode\bot\build.ps1
 ## Внешний менеджер модов
 
 ```powershell
-cd E:\gmode\manager
+cd F:\gmode\manager
 cargo build --release
 .\target\release\gmode.exe
 ```
