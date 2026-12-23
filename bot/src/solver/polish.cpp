@@ -47,8 +47,7 @@ namespace solver::detail {
         }
 
         bool converged(PlayLayer* layer, Cell const& cell) {
-            auto walks = layer->m_player1->m_platformerXVelocity == cell.player1.m_platformerXVelocity;
-            return walks && s.held == cell.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
+            return s.held == cell.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
                 (!layer->m_gameState.m_isDualMode || practice_fix::sameMotion(layer->m_player2, cell.player2)) &&
                 sameCoins(cell.coins) && itemScore(layer) == cell.items && s.nextGate == cell.nextGate;
         }
@@ -128,6 +127,15 @@ namespace solver::detail {
         }
         s.found.insert(s.found.end(), s.inputs.begin(), s.inputs.end());
         s.polished = s.found;
+        // Walking back and forth rarely reconverges exactly once an input is gone, so platformer paths
+        // are only checked.
+        if (layer->m_isPlatformer) {
+            platformerFinished(layer);
+            s.phase = Phase::Verify;
+            replayFrom(layer, s.polished, 0);
+            s.nextAnchor = 0;
+            return;
+        }
         s.phase = Phase::Polish;
         s.polishDeadline = Clock::now() + POLISH_TIME;
         beginTrial(layer);

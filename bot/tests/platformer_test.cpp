@@ -1,9 +1,11 @@
+#include "../src/core/platformer_distance.hpp"
 #include "../src/core/platformer_search.hpp"
 #include "test.hpp"
 
 #include <array>
 
 using platformer::Archive;
+using platformer::DistanceField;
 using platformer::Motion;
 
 namespace {
@@ -18,10 +20,11 @@ TEST(platformer_cell_key_separates_what_matters) {
     CHECK(key(base) == key({.x = 110, .y = 50}));
     CHECK(key(base) != key({.x = 125, .y = 45}));
     CHECK(key(base) != key({.x = 105, .y = 65}));
+    CHECK(key(base) == key(base, buttons::RIGHT));
     CHECK(key(base) != key({.x = 105, .y = 45, .xVelocity = 5}));
     CHECK(key(base) != key({.x = 105, .y = 45, .yVelocity = -5}));
     CHECK(key(base) != key({.x = 105, .y = 45, .kind = 1}));
-    CHECK(key(base) != key(base, buttons::RIGHT));
+    CHECK(key(base) != key(base, buttons::JUMP));
     CHECK(key(base) != key(base, 0, {.items = 1}));
     CHECK(key(base) != key(base, 0, {.stage = 1}));
 }
@@ -43,9 +46,9 @@ TEST(platformer_archive_takes_clearly_shorter_paths) {
     CHECK(archive.wants(1, 1000));
     archive.put(1, 10, 1000, 500, 0);
     CHECK(!archive.wants(1, 1000));
-    CHECK(!archive.wants(1, 950));
-    CHECK(archive.wants(1, 800));
-    archive.put(1, 10, 800, 500, 0);
+    CHECK(!archive.wants(1, 850));
+    CHECK(archive.wants(1, 700));
+    archive.put(1, 10, 700, 500, 0);
     CHECK(archive.size() == 1);
     CHECK(archive.live() == 1);
 }
@@ -86,4 +89,46 @@ TEST(platformer_archive_evicts_but_keeps_every_sector) {
         auto picked = archive.pick(random);
         CHECK(picked && std::ranges::find(forgotten, *picked) == forgotten.end());
     }
+}
+
+TEST(platformer_archive_leaves_passed_level_checkpoints) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    archive.put(1, 1, 10, 100, 0);
+    archive.put(2, 2, 10, 100, 1);
+    int old = 0;
+    for (int i = 0; i < 40; ++i) {
+        old += archive.pick(random) == 1;
+    }
+    CHECK(old < 10);
+}
+
+TEST(platformer_distance_goes_around_walls) {
+    DistanceField field(300, 150);
+    // A wall between the two points, open at the top.
+    field.block({150, 0, 180, 120});
+    field.solve({{270, 0, 299, 29}});
+    CHECK(field.at(285, 15) == 0);
+    CHECK(field.at(15, 15) > 270 + 2 * 120);
+    CHECK(field.at(15, 15) != DistanceField::UNREACHABLE);
+}
+
+TEST(platformer_distance_prefers_floors_to_the_sky) {
+    DistanceField field(300, 600);
+    field.solve({{270, 0, 299, 29}});
+    // Along the ground each step costs a tile, high up four.
+    CHECK(field.at(15, 15) == 270);
+    CHECK(field.at(15, 585) > field.at(15, 15) + 570);
+}
+
+TEST(platformer_distance_follows_teleports) {
+    DistanceField field(300, 90);
+    field.block({150, 0, 180, 119});
+    field.solve({{270, 0, 299, 29}});
+    CHECK(field.at(15, 15) == DistanceField::UNREACHABLE);
+    DistanceField linked(300, 90);
+    linked.block({150, 0, 180, 119});
+    linked.link(45, 15, 225, 15);
+    linked.solve({{270, 0, 299, 29}});
+    CHECK(linked.at(15, 15) != DistanceField::UNREACHABLE);
 }

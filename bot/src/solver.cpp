@@ -216,9 +216,6 @@ void solver::start(Options options) {
     if (s.portals) {
         findGates(layer);
     }
-    if (layer->m_isPlatformer) {
-        startPlatformer(layer);
-    }
     log::info("solver started on {} ({}): coins {} ({} of {} coin objects), {} portal gates",
         std::string(layer->m_level->m_levelName), layer->m_level->m_levelID.value(), s.coins, s.requiredCoins,
         s.coinObjects.size(), s.gates.size());
@@ -229,6 +226,10 @@ void solver::start(Options options) {
     }
     layer->removeAllCheckpoints();
     restartFromStart(layer);
+    // Measures from where the player stands, so only now that it is at the start.
+    if (layer->m_isPlatformer) {
+        startPlatformer(layer);
+    }
     bot::setStatus("Ищу путь…");
 }
 
@@ -283,6 +284,9 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
             bool running = s.phase == Phase::Search
                     ? (layer->m_isPlatformer ? platformerBoundary(layer) : atBoundary(layer))
                 : s.phase == Phase::Polish ? polishBoundary(layer) : true;
+            if (s.phase == Phase::Verify && layer->m_isPlatformer) {
+                platformerVerifyBoundary(layer);
+            }
             if (!running) {
                 continue;
             }

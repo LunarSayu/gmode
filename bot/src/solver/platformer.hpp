@@ -13,6 +13,10 @@ namespace solver::detail {
     // Notes what ended a run short of the finish.
     void platformerRunEnded(PlayLayer* layer);
     void platformerRestart(PlayLayer* layer);
+    // The search got to the finish: the run from the start that checks the path comes next.
+    void platformerFinished(PlayLayer* layer);
+    // Runs between physics steps of that check.
+    void platformerVerifyBoundary(PlayLayer* layer);
     // How much of the way from the start to the finish the best run has covered.
     int platformerPercent();
     // respawnAt that also works in platformers.
