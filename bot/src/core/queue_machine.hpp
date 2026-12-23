@@ -446,13 +446,13 @@ namespace queue {
             return {};
         }
 
-        // Completed levels drop out of the search and later ones move up into the same page, so the page is
-        // worth asking for again until it brings nothing new.
+        // Completed levels drop out of a search for uncompleted ones and later levels move up into the same page,
+        // so it is worth asking for again until it brings nothing new.
         void leavePage() {
             m_pageLoaded = false;
             if (m_lastPage) {
                 nextStage();
-            } else if (!m_pageCompleted) {
+            } else if (!m_pageCompleted || !searchAt(m_save.settings.filter, m_save.stage).uncompletedOnly) {
                 ++m_save.page;
                 m_changed = true;
             }

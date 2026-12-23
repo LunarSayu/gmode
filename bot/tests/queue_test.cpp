@@ -69,8 +69,8 @@ TEST(queue_searches_by_difficulty_and_length) {
 
 TEST(queue_searches_auto_levels_by_difficulty_and_by_name) {
     CHECK((searchAt({}, 0) == Search{.difficulty = "-3", .length = "0", .plan = Plan::WatchThenSolve}));
-    CHECK((searchAt({}, 1) == Search{.query = "auto", .length = "0", .unratedOnly = true, .plan = Plan::Watch}));
-    CHECK((searchAt({}, 9) == Search{.query = "auto", .length = "4", .unratedOnly = true, .plan = Plan::Watch}));
+    CHECK((searchAt({}, 1) == Search{.query = "auto", .length = "0", .unratedOnly = true, .uncompletedOnly = false, .plan = Plan::Watch}));
+    CHECK((searchAt({}, 9) == Search{.query = "auto", .length = "4", .unratedOnly = true, .uncompletedOnly = false, .plan = Plan::Watch}));
     CHECK((searchAt({.length = Length::Any}, 0) == Search{.difficulty = "-3", .length = "0,1,2,3,4", .plan = Plan::WatchThenSolve}));
     CHECK(stageCount({.easyAfterAuto = false}) == 10);
     CHECK(stageCount({.length = Length::Any, .easyAfterAuto = false}) == 2);
@@ -173,6 +173,21 @@ TEST(queue_asks_for_the_same_page_while_it_brings_new_levels) {
     CHECK(game.next().type == Type::Search);
     CHECK(game.queue.save().page == 0);
     game.queue.pageFound({}, 500);
+    CHECK(game.next().type == Type::Search);
+    CHECK(game.queue.save().page == 1);
+}
+
+// The search by name keeps completed levels in its pages.
+TEST(queue_leaves_a_page_of_the_name_search_after_one_look) {
+    Game game;
+    game.queue.start(tiny());
+    game.next();
+    game.queue.pageFound({}, 0);
+    CHECK(game.next().type == Type::Search);
+    CHECK(game.queue.save().stage == 1);
+    game.queue.pageFound(levels(1, 1), 9999);
+    game.open(1);
+    game.queue.levelCompleted(1, true);
     CHECK(game.next().type == Type::Search);
     CHECK(game.queue.save().page == 1);
 }

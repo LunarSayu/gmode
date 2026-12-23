@@ -38,6 +38,7 @@ namespace queue {
         std::string length = "-";
         bool ratedOnly = false;
         bool unratedOnly = false;
+        // The server takes this for "rated only" as well, so it finds nothing together with unratedOnly.
         bool uncompletedOnly = true;
         Plan plan = Plan::Solve;
 
@@ -83,6 +84,7 @@ namespace queue {
             } else {
                 search.query = "auto";
                 search.unratedOnly = true;
+                search.uncompletedOnly = false;
                 search.plan = Plan::Watch;
             }
         } else if (filter.difficulty == Difficulty::Demon) {
