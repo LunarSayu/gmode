@@ -1,16 +1,41 @@
 #include "bot_tab.hpp"
 #include "bot.hpp"
 #include "gd_style.hpp"
+#include "level_queue.hpp"
 #include "macro.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
 #include <imgui.h>
 
+#include <algorithm>
+
 using namespace geode::prelude;
 
 namespace {
     solver::Options options;
+
+    void drawOptions() {
+        ImGui::Checkbox("Собирать все монетки", &options.coins);
+        ImGui::Checkbox("Не пропускать порталы", &options.portals);
+        int minutes = options.timeLimit / 60;
+        ImGui::SetNextItemWidth(160);
+        ImGui::InputInt("Минут на поиск (0 - без ограничения)", &minutes);
+        options.timeLimit = std::clamp(minutes, 0, 600) * 60;
+    }
+
+    void drawSearch() {
+        auto progress = solver::progress();
+        gd_style::progress(progress.best / 100.f, fmt::format("Лучший результат: {}%", progress.best).c_str());
+        int seconds = static_cast<int>(progress.seconds);
+        ImGui::Text("Время: %d:%02d", seconds / 60, seconds % 60);
+        ImGui::SameLine(160);
+        ImGui::Text("Попыток: %d", progress.attempts);
+        if (progress.requiredCoins > 0) {
+            ImGui::SameLine(340);
+            ImGui::Text("Монет: %d из %d", progress.coins, progress.requiredCoins);
+        }
+    }
 }
 
 void bot_tab::draw() {
@@ -24,9 +49,12 @@ void bot_tab::draw() {
     ImGui::Spacing();
 
     if (bot::mode() == bot::Mode::Idle && !solver::active()) {
-        ImGui::Checkbox("Собирать все монетки", &options.coins);
-        ImGui::Checkbox("Не пропускать порталы", &options.portals);
-        ImGui::BeginDisabled(!level);
+        drawOptions();
+        bool queued = level_queue::state().running();
+        if (queued) {
+            ImGui::TextWrapped("Идёт автопрохождение. Чтобы запустить бота здесь, останови его на соседней вкладке.");
+        }
+        ImGui::BeginDisabled(!level || queued);
         if (gd_style::button("Пройти сам", {160, gd_style::BIG_HEIGHT})) {
             solver::start(options);
         }
@@ -42,6 +70,10 @@ void bot_tab::draw() {
     } else if (gd_style::button("Стоп", {160, gd_style::BIG_HEIGHT}, gd_style::Tint::Red)) {
         solver::stop();
         bot::stop();
+    }
+    if (solver::active()) {
+        ImGui::Spacing();
+        drawSearch();
     }
 
     if (!bot::status().empty()) {

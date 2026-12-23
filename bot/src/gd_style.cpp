@@ -1,6 +1,7 @@
 #include "gd_style.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <filesystem>
 #include <string_view>
 
@@ -71,6 +72,7 @@ namespace {
         c[ImGuiCol_Button] = rgb(75, 180, 40);
         c[ImGuiCol_ButtonHovered] = rgb(100, 205, 55);
         c[ImGuiCol_ButtonActive] = rgb(55, 145, 30);
+        c[ImGuiCol_PlotHistogram] = rgb(75, 180, 40);
         c[ImGuiCol_Header] = rgb(200, 120, 50);
         c[ImGuiCol_HeaderHovered] = rgb(225, 145, 60);
         c[ImGuiCol_HeaderActive] = rgb(240, 165, 70);
@@ -143,4 +145,15 @@ bool gd_style::button(char const* label, ImVec2 size, Tint tint) {
     outline(draw, pos, color(0, 0, 0), label, end, 1.5f);
     draw->AddText(pos, color(255, 255, 255), label, end);
     return pressed;
+}
+
+void gd_style::progress(float fraction, char const* text) {
+    ImGui::ProgressBar(fraction, {-FLT_MIN, 0}, "");
+    auto min = ImGui::GetItemRectMin();
+    auto max = ImGui::GetItemRectMax();
+    auto size = ImGui::CalcTextSize(text);
+    ImVec2 pos{(min.x + max.x - size.x) / 2, (min.y + max.y - size.y) / 2};
+    auto* draw = ImGui::GetWindowDrawList();
+    outline(draw, pos, color(0, 0, 0), text, nullptr, 1.5f);
+    draw->AddText(pos, color(255, 255, 255), text);
 }

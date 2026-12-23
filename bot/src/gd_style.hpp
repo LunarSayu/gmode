@@ -12,4 +12,6 @@ namespace gd_style {
     void load();
     void title(char const* text);
     bool button(char const* label, ImVec2 size = {0, 0}, Tint tint = Tint::Green);
+    // A full-width bar with outlined text in the middle; `fraction` is 0 to 1.
+    void progress(float fraction, char const* text);
 }
