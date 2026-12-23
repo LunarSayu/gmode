@@ -28,8 +28,12 @@ namespace platformer {
     inline constexpr double GOAL_SCALE = 500;
     // Sectors short of the latest level checkpoint are this much less likely.
     inline constexpr double STAGE_FALLOFF = 20;
-    // Once stuck the distance may be misleading and the checkpoint a side path: more picks ignore them.
-    inline constexpr double STUCK_GREEDY = 0.4;
+    // The distance may be misleading: the longer nothing gets nearer, the fewer picks follow it, halved after
+    // this many attempts. By then the search counts as stuck: the latest level checkpoint may be a side path.
+    inline constexpr int STUCK_PATIENCE = 400;
+    inline constexpr double MIN_GREEDY = 0.1;
+    // Once stuck, ways that have operated less of the level are this much less likely, per thing.
+    inline constexpr double OPERATED_FALLOFF = 3;
     // Solids and hazards this near a cell are part of it, told apart once moved this far: a door halfway
     // open is not the closed one, and waiting for it has to lead to new cells.
     inline constexpr float NEAR_X = 150;
@@ -56,6 +60,7 @@ namespace platformer {
         int coins = 0;
         int stage = 0;  // level checkpoints touched
         int waited = 0;  // how long a waiting run has stood here, in steps; 0 for other runs
+        uint64_t operated = 0;  // which touch triggers have been set off, see addOperated
     };
 
     inline void mix(uint64_t& hash, int64_t value) {
@@ -71,7 +76,15 @@ namespace platformer {
         return static_cast<int64_t>(std::floor(position / size));
     }
 
+    // Adds trigger `index` to the set of the operated ones. The order does not matter.
+    inline void addOperated(uint64_t& operated, size_t index) {
+        uint64_t hash = 0;
+        mix(hash, static_cast<int64_t>(index) + 1);
+        operated += hash;
+    }
+
     inline void mixProgress(uint64_t& hash, Progress const& progress) {
+        mix(hash, static_cast<int64_t>(progress.operated));
         mix(hash, static_cast<int64_t>(progress.items));
         mix(hash, progress.coins);
         mix(hash, progress.stage);
@@ -194,7 +207,7 @@ namespace platformer {
 
         // `distance` is to the finish. Replacing a cell keeps its place and its visits.
         void put(uint64_t key, uint64_t place, uint64_t sector, size_t cost, float distance, int stage,
-            Waiting waiting = {}) {
+            Waiting waiting = {}, int operated = 0) {
             auto [cell, added] = m_cells.try_emplace(key, Cell{sector, cost});
             cell->second.cost = cost;
             cell->second.waiting = waiting;
@@ -215,21 +228,29 @@ namespace platformer {
             home.distance = std::min(home.distance, distance);
             m_closest = std::min(m_closest, distance);
             m_stage = std::max(m_stage, stage);
+            home.operated = std::max(home.operated, operated);
+            m_operated = std::max(m_operated, operated);
         }
 
         // A live cell to explore from, counted as visited. A run that is to wait there only takes cells
         // where the player stands. Empty if there is none.
-        std::optional<uint64_t> pick(std::mt19937_64& random, bool stuck = false, bool wait = false) {
+        // `stale` counts the attempts since some cell got nearer to the finish.
+        std::optional<uint64_t> pick(std::mt19937_64& random, int stale = 0, bool wait = false) {
             if (m_live == 0) {
                 return std::nullopt;
             }
-            bool greedy = std::bernoulli_distribution(stuck ? STUCK_GREEDY : GREEDY)(random);
+            bool stuck = stale > STUCK_PATIENCE;
+            double share = std::max(MIN_GREEDY, GREEDY * STUCK_PATIENCE / (STUCK_PATIENCE + stale));
+            bool greedy = std::bernoulli_distribution(share)(random);
             std::vector<double> weights;
             weights.reserve(m_order.size());
             double total = 0;
             for (auto key : m_order) {
                 auto const& sector = m_sectors.at(key);
                 double value = weight(sector, greedy, greedy || !stuck);
+                if (stuck) {
+                    value /= std::pow(OPERATED_FALLOFF, std::min(m_operated - sector.operated, 3));
+                }
                 if (wait) {
                     double best = 0;
                     for (auto cell : sector.cells) {
@@ -327,6 +348,7 @@ namespace platformer {
             int picks = 0;
             float distance = 0;
             int stage = 0;
+            int operated = 0;
         };
 
         double weight(Sector const& sector, bool greedy, bool staged) const {
@@ -352,5 +374,6 @@ namespace platformer {
         size_t m_live = 0;
         float m_closest = 1e9f;
         int m_stage = 0;
+        int m_operated = 0;
     };
 }
