@@ -35,6 +35,9 @@ namespace platformer {
     inline constexpr float NEAR_X = 150;
     inline constexpr float NEAR_Y = 120;
     inline constexpr float MOVE_STEP = 15;
+    // A run that waits starts in a cell where the player stands and something is still to happen in the
+    // level; one that only stands is picked this much less often, in case the level gives no such sign.
+    inline constexpr double NO_SIGN_WAIT = 0.02;
 
     struct Motion {
         float x = 0;
@@ -49,6 +52,7 @@ namespace platformer {
         uint64_t items = 0;
         int coins = 0;
         int stage = 0;  // level checkpoints touched
+        int waited = 0;  // how long a waiting run has stood here, in steps; 0 for other runs
     };
 
     inline void mix(uint64_t& hash, int64_t value) {
@@ -114,6 +118,8 @@ namespace platformer {
         }
         // Where the walk keys stand shows in the velocity; a held jump acts later, on orbs.
         mix(key, held & buttons::JUMP);
+        // Not part of the sector: waiting on leads to a new cell, not to a new part of the level.
+        mix(key, progress.waited);
         mixProgress(key, progress);
         return key;
     }
@@ -151,6 +157,13 @@ namespace platformer {
         return held;
     }
 
+    // What makes a cell a place to wait in.
+    struct Waiting {
+        bool standing = false;
+        bool pending = false;  // delayed spawns or moves are still under way
+        int waited = 0;
+    };
+
     // Bookkeeping of the reached cells. The caller keeps what is needed to return to them.
     class Archive {
     public:
@@ -161,9 +174,10 @@ namespace platformer {
         }
 
         // `distance` is to the finish. Replacing a cell keeps its place and its visits.
-        void put(uint64_t key, uint64_t sector, size_t cost, float distance, int stage) {
+        void put(uint64_t key, uint64_t sector, size_t cost, float distance, int stage, Waiting waiting = {}) {
             auto [cell, added] = m_cells.try_emplace(key, Cell{sector, cost});
             cell->second.cost = cost;
+            cell->second.waiting = waiting;
             auto [it, newSector] = m_sectors.try_emplace(cell->second.sector, Sector{.distance = distance, .stage = stage});
             auto& home = it->second;
             if (newSector) {
@@ -182,27 +196,49 @@ namespace platformer {
             m_stage = std::max(m_stage, stage);
         }
 
-        // A live cell to explore from, counted as visited. Empty if there is none.
-        std::optional<uint64_t> pick(std::mt19937_64& random, bool stuck = false) {
+        // A live cell to explore from, counted as visited. A run that is to wait there only takes cells
+        // where the player stands. Empty if there is none.
+        std::optional<uint64_t> pick(std::mt19937_64& random, bool stuck = false, bool wait = false) {
             if (m_live == 0) {
                 return std::nullopt;
             }
             bool greedy = std::bernoulli_distribution(stuck ? STUCK_GREEDY : GREEDY)(random);
             std::vector<double> weights;
             weights.reserve(m_order.size());
+            double total = 0;
             for (auto key : m_order) {
-                weights.push_back(weight(m_sectors.at(key), greedy, greedy || !stuck));
+                auto const& sector = m_sectors.at(key);
+                double value = weight(sector, greedy, greedy || !stuck);
+                if (wait) {
+                    double best = 0;
+                    for (auto cell : sector.cells) {
+                        best = std::max(best, waitWeight(m_cells.at(cell)));
+                    }
+                    value *= best;
+                }
+                weights.push_back(value);
+                total += value;
+            }
+            if (total <= 0) {
+                return std::nullopt;
             }
             auto& sector = m_sectors.at(m_order[std::discrete_distribution<size_t>(weights.begin(), weights.end())(random)]);
             weights.clear();
             for (auto key : sector.cells) {
                 auto const& cell = m_cells.at(key);
-                weights.push_back(cell.live ? 1.0 / (1 + cell.visits) : 0);
+                // Waiting goes on where an earlier wait got to.
+                double value = wait ? waitWeight(cell) * (1 + cell.waiting.waited) : cell.live;
+                weights.push_back(value / (1 + cell.visits));
             }
             auto key = sector.cells[std::discrete_distribution<size_t>(weights.begin(), weights.end())(random)];
             ++sector.picks;
             ++m_cells.at(key).visits;
             return key;
+        }
+
+        // How long waiting runs had stood by the time they reached the cell.
+        int waited(uint64_t key) const {
+            return m_cells.at(key).waiting.waited;
         }
 
         // Over `limit` live cells, forgets down to 80% of it those visited most and left behind,
@@ -253,7 +289,15 @@ namespace platformer {
             size_t cost;
             int visits = 0;
             bool live = false;
+            Waiting waiting{};
         };
+
+        static double waitWeight(Cell const& cell) {
+            if (!cell.live || !cell.waiting.standing) {
+                return 0;
+            }
+            return cell.waiting.pending ? 1 : NO_SIGN_WAIT;
+        }
 
         struct Sector {
             std::vector<uint64_t> cells{};

@@ -152,3 +152,25 @@ TEST(platformer_cell_key_sees_a_door_move) {
     std::array players{player};
     CHECK(platformer::cellKey(players, 0, {}) != platformer::cellKey(players, 0, {}, halfway));
 }
+
+TEST(platformer_archive_waits_on_the_ground_with_something_under_way) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    archive.put(1, 1, 10, 100, 0, {.standing = false, .pending = true});
+    CHECK(!archive.pick(random, false, true));
+    archive.put(2, 2, 10, 100, 0, {.standing = true, .pending = true, .waited = 2});
+    archive.put(3, 3, 10, 100, 0, {.standing = true, .pending = false});
+    int chosen = 0;
+    for (int i = 0; i < 100; ++i) {
+        chosen += archive.pick(random, false, true) == 2;
+    }
+    CHECK(chosen > 80);
+    CHECK(archive.waited(2) == 2);
+}
+
+TEST(platformer_waiting_makes_new_cells_in_the_same_sector) {
+    Motion player{.x = 8265, .y = 705};
+    std::array players{player};
+    CHECK(platformer::cellKey(players, 0, {}) != platformer::cellKey(players, 0, {.waited = 1}));
+    CHECK(platformer::sectorKey(player, {}) == platformer::sectorKey(player, {.waited = 1}));
+}
