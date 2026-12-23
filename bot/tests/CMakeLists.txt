@@ -7,3 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 file(GLOB SOURCES CONFIGURE_DEPENDS *.cpp)
 add_executable(gmode_tests ${SOURCES})
 target_compile_options(gmode_tests PRIVATE /W4)
+
+# Compares search strategies on toy levels; run it by hand (see bench/search_bench.cpp).
+add_executable(search_bench bench/search_bench.cpp)
+target_compile_options(search_bench PRIVATE /W4 /O2)

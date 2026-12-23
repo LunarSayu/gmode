@@ -63,10 +63,12 @@ namespace {
         bot::setStatus(fmt::format("Путь найден за {:.0f} с, попыток: {}. Бот проходит уровень.", s.searchSeconds, s.attempts));
     }
 
-    // Counts what ends the runs near the front, and logs the most common causes every 1000 stuck attempts.
+    constexpr int STUCK_LOG_EVERY = 500;
+
+    // Counts what ends the runs near the front once it stands still, and logs the most common causes.
     void logStuck(PlayLayer* layer) {
         int stuckFor = s.attempts - s.advancedAt;
-        if (stuckFor <= 1000) {
+        if (stuckFor <= classic::PATIENCE) {
             return;
         }
         if (layer->getCurrentPercent() >= s.best - 2) {
@@ -74,10 +76,10 @@ namespace {
             ++s.stuckCauses[fmt::format("{} at {:.1f}% (x ~{}, y ~{})", s.died ? s.cause : "finished without coins",
                 layer->getCurrentPercent(), static_cast<int>(position.x / 30) * 30, static_cast<int>(position.y / 30) * 30)];
         }
-        if (stuckFor / 1000 == s.stuckReported) {
+        if (stuckFor / STUCK_LOG_EVERY == s.stuckReported) {
             return;
         }
-        s.stuckReported = stuckFor / 1000;
+        s.stuckReported = stuckFor / STUCK_LOG_EVERY;
         std::vector<std::pair<int, std::string>> top;
         for (auto const& [cause, count] : s.stuckCauses) {
             top.emplace_back(count, cause);
@@ -258,11 +260,7 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
                 auto held = s.held;
                 while (s.next < s.replay.size() && s.replay[s.next].frame <= m_gameState.m_currentProgress) {
                     auto const& input = s.replay[s.next++];
-                    for (auto const& button : buttons::ALL) {
-                        if (button.id == input.button && button.player2 == input.player2) {
-                            held = input.down ? held | button.bit : held & ~button.bit;
-                        }
-                    }
+                    held = macro::applyInput(held, input);
                     setHeld(this, held);
                 }
             } else if (s.want != s.held) {
