@@ -13,6 +13,7 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <map>
 #include <random>
 #include <unordered_map>
 
@@ -59,8 +60,9 @@ namespace {
     // A polished run that fails from the start gets the last removal before the failure put back,
     // up to this many times, before the found inputs are kept instead.
     constexpr int VERIFY_REPAIRS = 20;
-    // Simulation time per rendered frame; the rest keeps the game and the menu responsive.
-    constexpr auto FRAME_BUDGET = std::chrono::milliseconds(12);
+    // Simulation time per rendered frame. Drawing takes about 3 ms a frame whatever the budget, so the search
+    // runs at about 30 fps: still smooth enough for the menu, with a bigger share of time for the simulation.
+    constexpr auto FRAME_BUDGET = std::chrono::milliseconds(30);
     constexpr float TICK = 1.f / 240.f;
 
     // Portals that overlap in x are alternative routes: touching any one of them passes the gate.
@@ -161,6 +163,9 @@ namespace {
         double searchSeconds = 0;
         bool injecting = false;
         bool died = false;
+        std::string cause;  // TEMP diagnostics: what ended the run, and the causes near the front while stuck
+        std::map<std::string, int> stuckCauses;
+        int stuckReported = 0;
         bool finished = false;
         int attempts = 0;
         int best = 0;
@@ -223,7 +228,10 @@ namespace {
                 missed += coin->getObjectRect().getMaxX() < x;
             }
         }
-        s.died |= missed > static_cast<int>(s.coinObjects.size()) - s.requiredCoins;
+        if (missed > static_cast<int>(s.coinObjects.size()) - s.requiredCoins) {
+            s.died = true;
+            s.cause = "left a coin behind";
+        }
     }
 
     bool isRoutePortal(GameObjectType type) {
@@ -289,6 +297,8 @@ namespace {
                 return;
             }
             s.died = true;
+            s.cause = fmt::format("missed portal gate at x {:.0f} ({} portals, first id {} at y {:.0f})", gate.right,
+                gate.portals.size(), gate.portals.front()->m_objectID, gate.portals.front()->getPositionY());
             if (!gate.proven && ++gate.misses >= GATE_PATIENCE) {
                 gate.dropped = true;
                 auto* portal = gate.portals.front();
@@ -410,6 +420,7 @@ namespace {
         s.pressChance = SWITCH_CHANCES[chance(s.random)];
         s.releaseChance = SWITCH_CHANCES[chance(s.random)];
         s.died = false;
+        s.cause.clear();
         s.finished = false;
         s.lastDecision = SIZE_MAX;
         ++s.attempts;
@@ -670,6 +681,28 @@ namespace {
     // A death, the level end or a gate missed.
     void endRun(PlayLayer* layer) {
         bool success = s.finished && !s.died && hasAllCoins();
+        if (int stuckFor = s.attempts - s.advancedAt; s.phase == Phase::Search && !success && stuckFor > 1000) {
+            auto* p = layer->m_player1;
+            auto mode = p->m_isShip ? "ship" : p->m_isBird ? "ufo" : p->m_isBall ? "ball" : p->m_isDart ? "wave"
+                : p->m_isRobot ? "robot" : p->m_isSpider ? "spider" : p->m_isSwing ? "swing" : "cube";
+            if (layer->getCurrentPercent() >= s.best - 2) ++s.stuckCauses[fmt::format("{} as {} at {:.1f}% (x ~{}, y ~{})", s.died ? s.cause : "finished without coins",
+                mode, layer->getCurrentPercent(), static_cast<int>(p->getPositionX() / 30) * 30,
+                static_cast<int>(p->getPositionY() / 30) * 30)];
+            if (stuckFor / 1000 != s.stuckReported) {
+                s.stuckReported = stuckFor / 1000;
+                std::vector<std::pair<int, std::string>> top;
+                for (auto const& [cause, count] : s.stuckCauses) {
+                    top.emplace_back(count, cause);
+                }
+                std::ranges::sort(top, std::greater{});
+                log::info("solver: stuck at {}% for {} attempts, {} different deaths near the front", s.best,
+                    s.attempts - s.advancedAt, top.size());
+                for (size_t i = 0; i < std::min<size_t>(top.size(), 8); ++i) {
+                    log::info("solver:   {} x {}", top[i].first, top[i].second);
+                }
+                s.stuckCauses.clear();
+            }
+        }
         switch (s.phase) {
             case Phase::Search:
                 if (success) {
@@ -805,6 +838,24 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
             return;
         }
         auto* layer = PlayLayer::get();
+        static Clock::time_point lastFrame, windowStart;  // TEMP diagnostics: where does a frame go?
+        static double simSeconds = 0, gapSeconds = 0;
+        static int frames = 0;
+        auto frameStart = Clock::now();
+        if (lastFrame.time_since_epoch().count() != 0) {
+            gapSeconds += std::chrono::duration<double>(frameStart - lastFrame).count();
+        }
+        if (windowStart.time_since_epoch().count() == 0) {
+            windowStart = frameStart;
+        }
+        if (frameStart - windowStart > std::chrono::seconds(10)) {
+            double wall = std::chrono::duration<double>(frameStart - windowStart).count();
+            log::info("solver: {:.0f} fps, simulation {:.1f} ms of {:.1f} ms per frame ({:.0f}%)", frames / wall,
+                1000 * simSeconds / frames, 1000 * wall / frames, 100 * simSeconds / wall);
+            windowStart = frameStart;
+            simSeconds = gapSeconds = 0;
+            frames = 0;
+        }
         auto deadline = Clock::now() + FRAME_BUDGET;
         while (s.active && Clock::now() < deadline) {
             bool running = s.phase == Phase::Search ? atBoundary(layer)
@@ -827,6 +878,9 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
         if (s.active) {
             report(layer);
         }
+        lastFrame = Clock::now();
+        simSeconds += std::chrono::duration<double>(lastFrame - frameStart).count();
+        ++frames;
     }
 };
 
@@ -835,6 +889,8 @@ class $modify(SolverPlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (s.active && object != m_anticheatSpike) {
             s.died = true;
+            s.cause = object ? fmt::format("object id {} type {} at {:.0f},{:.0f}", object->m_objectID,
+                static_cast<int>(object->getType()), object->getPositionX(), object->getPositionY()) : "no object";
             return;
         }
         PlayLayer::destroyPlayer(player, object);
