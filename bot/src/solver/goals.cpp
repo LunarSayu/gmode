@@ -15,6 +15,11 @@ namespace solver::detail {
         // GATE_PATIENCE misses drop it as decoration or a trap off the route.
         constexpr float GATE_PROOF = 900;
         constexpr int GATE_PATIENCE = 1000;
+        // A source counts as passed this far behind the player: what it triggers may act a few ticks later.
+        constexpr float SOURCE_GRACE = 90;
+        // Where passing a coin may not lose it (turning gameplay, switches), this many runs ended for it without
+        // any run collecting it stop that rule.
+        constexpr int COIN_PATIENCE = 3000;
 
         // GD picks up coins and enters portals when a player's rect touches them.
         bool touches(PlayLayer* layer, GameObject* object) {
@@ -51,6 +56,133 @@ namespace solver::detail {
         return std::min(static_cast<int>(s.pickedCoins.size()), MAX_COINS);
     }
     
+    namespace {
+        item_graph::Object describe(GameObject* object) {
+            item_graph::Object info{.id = object->m_objectID};
+            auto type = object->getType();
+            if (type == GameObjectType::SecretCoin || type == GameObjectType::UserCoin) {
+                info.id = item_graph::COIN;
+            }
+            for (int i = 0; object->m_groups && i < object->m_groupCount; ++i) {
+                info.groups.push_back((*object->m_groups)[i]);
+            }
+            auto* effect = typeinfo_cast<EffectGameObject*>(object);
+            if (!effect) {
+                return info;
+            }
+            info.target = effect->m_targetGroupID;
+            info.target2 = effect->m_centerGroupID;
+            info.item = effect->m_itemID;
+            info.item2 = effect->m_itemID2;
+            info.spawnTriggered = effect->m_isSpawnTriggered;
+            info.touchTriggered = effect->m_isTouchTriggered;
+            info.multiTrigger = effect->m_isMultiTriggered;
+            info.pickup = effect->m_collectibleIsPickupItem && !effect->m_isNoTouch;
+            info.toggles = effect->m_collectibleIsToggleTrigger;
+            info.player = effect->m_targetPlayer1 || effect->m_targetPlayer2;
+            info.activate = effect->m_activateGroup;
+            info.count = effect->m_subtractCount ? -1 : 1;
+            if (auto* counter = typeinfo_cast<CountTriggerGameObject*>(effect)) {
+                info.count = counter->m_pickupCount;
+                info.mode = info.id == 1811 && counter->m_pickupTriggerMode == 1;
+            } else if (auto* compare = typeinfo_cast<ItemTriggerGameObject*>(effect); compare && info.id == 3620) {
+                info.count = static_cast<int>(compare->m_mod2);
+                info.mode = compare->m_resultType3 == 1;
+            }
+            return info;
+        }
+
+        void buildGraph(GJBaseGameLayer* layer) {
+            std::vector<item_graph::Object> infos;
+            std::vector<GameObject*> objects;
+            std::vector<size_t> coins;
+            for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+                auto info = describe(object);
+                if (info.id == item_graph::COIN) {
+                    coins.push_back(infos.size());
+                }
+                auto* effect = typeinfo_cast<EffectGameObject*>(object);
+                s.turns = s.turns || info.id == 1917 || info.id == 2900 || (effect && effect->m_isReverse);
+                infos.push_back(std::move(info));
+                objects.push_back(object);
+            }
+            // analyze numbers the coins in this order.
+            s.coinObjects.clear();
+            for (size_t coin : coins) {
+                s.coinObjects.push_back(objects[coin]);
+            }
+            s.graph = item_graph::analyze(infos, coins);
+            for (auto const& source : s.graph.sources) {
+                s.sourceObjects.push_back(objects[source.object]);
+            }
+            for (size_t i = 0; i < coins.size(); ++i) {
+                std::string items;
+                for (int item : s.graph.coinItems[i]) {
+                    items += fmt::format(" {}", item);
+                }
+                log::info("solver goals: coin {} at {:.0f},{:.0f} needs items [{}]", i + 1, s.coinObjects[i]->getPositionX(),
+                    s.coinObjects[i]->getPositionY(), items);
+            }
+            for (auto const& need : s.graph.needs) {
+                s.requiredItems += need.count;
+                log::info("solver goals: item {} has to reach {}{}", need.item, need.count, need.unlimited ? " (cannot run out)" : "");
+            }
+            for (size_t i = 0; i < s.graph.sources.size(); ++i) {
+                auto const& source = s.graph.sources[i];
+                log::info("solver goals:   source of item {}: object {} at {:.0f},{:.0f}, amount {}, repeats {}, coin {}", source.item,
+                    s.sourceObjects[i]->m_objectID, s.sourceObjects[i]->getPositionX(), s.sourceObjects[i]->getPositionY(),
+                    source.amount, source.repeats, source.coin + 1);
+            }
+            log::info("solver goals: gameplay turns {}, two players {}", s.turns, layer->m_levelSettings->m_twoPlayerMode);
+        }
+
+        int itemCount(GJBaseGameLayer* layer, int item) {
+            auto const& counts = layer->m_effectManager->m_itemCountMap;
+            auto at = counts.find(item);
+            return at == counts.end() ? 0 : at->second;
+        }
+
+        bool behind(GameObject* object, float x) {
+            return object->getObjectRect().getMaxX() < x;
+        }
+
+        // Too little of an item is left ahead for the coin to open.
+        bool starved(GJBaseGameLayer* layer, size_t coin, float x) {
+            for (int item : s.graph.coinItems[coin]) {
+                auto* need = s.graph.need(item);
+                if (need->unlimited) {
+                    continue;
+                }
+                int reachable = itemCount(layer, item);
+                for (size_t i = 0; i < s.graph.sources.size(); ++i) {
+                    if (s.graph.sources[i].item == item && !behind(s.sourceObjects[i], x - SOURCE_GRACE)) {
+                        reachable += s.graph.sources[i].amount;
+                    }
+                }
+                if (reachable < need->count) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // The coin is off and every switch that turns it on lies behind.
+        bool switchedOff(size_t coin, float x) {
+            bool any = false;
+            for (size_t i = 0; i < s.graph.sources.size(); ++i) {
+                auto const& source = s.graph.sources[i];
+                if (source.coin != static_cast<int>(coin)) {
+                    continue;
+                }
+                if (source.repeats || !behind(s.sourceObjects[i], x - SOURCE_GRACE)) {
+                    return false;
+                }
+                any = true;
+            }
+            return any && s.coinObjects[coin]->m_isGroupDisabled;
+        }
+    }
+
     void findCoins(GJBaseGameLayer* layer) {
         s.coinObjects.clear();
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
@@ -59,27 +191,60 @@ namespace solver::detail {
                 s.coinObjects.push_back(object);
             }
         }
+        if (s.coins) {
+            buildGraph(layer);
+        }
+        s.coinMisses.assign(s.coinObjects.size(), 0);
     }
 
-    // The level only scrolls forward: a run that leaves more coins behind than the level has to spare
-    // can no longer collect all of them and counts as a death.
+    int itemScore(GJBaseGameLayer* layer) {
+        int score = 0;
+        for (auto const& need : s.graph.needs) {
+            score += std::clamp(itemCount(layer, need.item), 0, need.count);
+        }
+        return score;
+    }
+
+    int heading(PlayerObject* player) {
+        return player->m_isSideways ? 0 : player->m_isGoingLeft ? -1 : 1;
+    }
+
+    // A run that loses more coins than the level has to spare can no longer collect them all and counts as a
+    // death. Losing is only judged while going right: reversed and rotated stretches may lead back to a coin.
     void checkCoins(PlayLayer* layer) {
         float x = layer->m_player1->getObjectRect().getMinX();
-        int missed = 0;
-        for (auto* coin : s.coinObjects) {
+        bool judged = !layer->m_isPlatformer && heading(layer->m_player1) == 1;
+        int spare = static_cast<int>(s.coinObjects.size()) - s.requiredCoins;
+        std::vector<size_t> lost;
+        for (size_t i = 0; i < s.coinObjects.size(); ++i) {
+            auto* coin = s.coinObjects[i];
             if (std::find(s.pickedCoins.begin(), s.pickedCoins.end(), coin) != s.pickedCoins.end()) {
                 continue;
             }
             // Triggers move coins in and toggle them on and off: a coin counts only if touched while enabled.
             if (!coin->m_isGroupDisabled && touches(layer, coin)) {
                 s.pickedCoins.push_back(coin);
-            } else {
-                missed += coin->getObjectRect().getMaxX() < x;
+                s.coinMisses[i] = -1;
+            } else if (judged && s.coinMisses[i] < COIN_PATIENCE &&
+                (behind(coin, x) || (!s.graph.sources.empty() && (starved(layer, i, x) || switchedOff(i, x))))) {
+                lost.push_back(i);
             }
         }
-        if (missed > static_cast<int>(s.coinObjects.size()) - s.requiredCoins) {
+        if (static_cast<int>(lost.size()) > spare) {
             s.died = true;
             s.cause = "left a coin behind";
+            for (size_t coin : lost) {
+                if ((s.turns || switchedOff(coin, x)) && s.coinMisses[coin] >= 0 && ++s.coinMisses[coin] == COIN_PATIENCE) {
+                    log::info("solver: no run collected coin {}, passing it no longer ends a run", coin + 1);
+                }
+            }
+        }
+        if (s.requiredItems > 0) {
+            if (int score = itemScore(layer); score > s.bestItems) {
+                s.bestItems = score;
+                log::info("solver: items {} of {} at {:.1f}%, x {:.0f}, attempt {}", score, s.requiredItems,
+                    layer->getCurrentPercent(), x, s.attempts);
+            }
         }
     }
 
@@ -93,17 +258,36 @@ namespace solver::detail {
     }
 
     double coinPull(Cell const& cell) {
-        GameObject* next = nullptr;
+        // The nearest target ahead: offsets along the way the cell is going and across it. In rotated
+        // gameplay the way is vertical and either direction counts.
+        float along = 0;
+        float across = 0;
+        bool found = false;
+        auto consider = [&](GameObject* target) {
+            auto offset = target->getPosition() - cell.position;
+            float ahead = cell.heading == 0 ? std::abs(offset.y) : offset.x * static_cast<float>(cell.heading);
+            if (ahead > 0 && (!found || ahead < along)) {
+                along = ahead;
+                across = std::abs(cell.heading == 0 ? offset.x : offset.y);
+                found = true;
+            }
+        };
+        auto taken = [&](GameObject* coin) { return std::ranges::find(cell.coins, coin) != cell.coins.end(); };
         for (auto* coin : s.coinObjects) {
-            bool missing = std::find(cell.coins.begin(), cell.coins.end(), coin) == cell.coins.end();
-            if (missing && coin->getPositionX() > cell.position.x && (!next || coin->getPositionX() < next->getPositionX())) {
-                next = coin;
+            if (!taken(coin)) {
+                consider(coin);
             }
         }
-        if (!next || next->getPositionX() - cell.position.x > COIN_LOOKAHEAD) {
+        for (size_t i = 0; i < s.graph.sources.size(); ++i) {
+            int coin = s.graph.sources[i].coin;
+            if (coin < 0 ? cell.items < s.requiredItems : !taken(s.coinObjects[coin])) {
+                consider(s.sourceObjects[i]);
+            }
+        }
+        if (!found || along > COIN_LOOKAHEAD) {
             return 1;
         }
-        return 1 + COIN_PULL * std::exp(-std::abs(next->getPositionY() - cell.position.y) / COIN_HEIGHT);
+        return 1 + COIN_PULL * std::exp(-across / COIN_HEIGHT);
     }
 
     bool relaxGoals() {
@@ -151,6 +335,7 @@ namespace solver::detail {
     // Flying past a gate without touching any of its portals counts as a death.
     void checkGates(PlayLayer* layer) {
         float x = layer->m_player1->getObjectRect().getMinX();
+        bool judged = heading(layer->m_player1) == 1;
         for (size_t i = s.nextGate; i-- > 0 && !s.gates[i].proven;) {
             s.gates[i].proven = !s.gates[i].dropped && x > s.gates[i].right + GATE_PROOF;
         }
@@ -160,7 +345,7 @@ namespace solver::detail {
                 ++s.nextGate;
                 continue;
             }
-            if (x <= gate.right) {
+            if (!judged || x <= gate.right) {
                 return;
             }
             s.died = true;
@@ -177,17 +362,40 @@ namespace solver::detail {
         }
     }
 
-    // Item counters the player changed (blocks hit, items picked up) can open paths and coins later on.
+    // Item counters the player changed (blocks hit, items picked up) can open paths and coins later on. When the
+    // coins depend on known counters only those count, and only up to what is needed, to keep the cells few.
     uint64_t itemsHash(GJBaseGameLayer* layer) {
         uint64_t sum = 0;
-        for (auto [id, value] : layer->m_effectManager->m_itemCountMap) {
+        auto add = [&](int id, int value) {
             if (value != 0) {
                 uint64_t item = 0;
                 mix(item, id);
                 mix(item, value);
                 sum += item;
             }
+        };
+        if (!s.graph.needs.empty() && !layer->m_isPlatformer) {
+            for (auto const& need : s.graph.needs) {
+                add(need.item, std::clamp(itemCount(layer, need.item), 0, need.count));
+            }
+        } else {
+            for (auto [id, value] : layer->m_effectManager->m_itemCountMap) {
+                add(id, value);
+            }
         }
         return sum;
     }
+
+    void mixGoals(uint64_t& key, GJBaseGameLayer* layer) {
+        // Mixed in only when it applies, so that keys on other levels stay as they were.
+        if (int way = heading(layer->m_player1); way != 1) {
+            mix(key, way);
+        }
+        for (auto const& source : s.graph.sources) {
+            if (source.coin >= 0 && !s.coinObjects[source.coin]->m_isGroupDisabled) {
+                mix(key, source.coin + 1);
+            }
+        }
+    }
+
 }

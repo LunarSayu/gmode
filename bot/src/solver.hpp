@@ -21,6 +21,9 @@ namespace solver {
         int coins = 0;
         int requiredCoins = 0;
         double seconds = 0;
+        // How far the item counters that open the coins are filled.
+        int items = 0;
+        int requiredItems = 0;
     };
 
     bool active();

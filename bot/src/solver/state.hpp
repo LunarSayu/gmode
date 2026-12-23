@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/buttons.hpp"
+#include "../core/item_graph.hpp"
 #include "../macro.hpp"
 #include "../practice_fix.hpp"
 #include "../solver.hpp"
@@ -55,6 +56,10 @@ namespace solver::detail {
         size_t nextGate;
         cocos2d::CCPoint position;
         int visits = 0;
+        // Item counters filled towards what the coins need.
+        int items = 0;
+        // Way the first player was going: 1 right, -1 left, 0 up or down in rotated gameplay.
+        int heading = 1;
 
         int coinCount() const {
             return std::min(static_cast<int>(coins.size()), MAX_COINS);
@@ -77,6 +82,15 @@ namespace solver::detail {
         bool coins = false;
         int requiredCoins = 0;
         std::vector<GameObject*> coinObjects;
+        // What opens the coins: the graph, the object of each of its sources, and the total the counters need.
+        item_graph::Graph graph;
+        std::vector<GameObject*> sourceObjects;
+        int requiredItems = 0;
+        int bestItems = 0;
+        // The level reverses or rotates gameplay, so passing a coin does not mean it is gone for good.
+        bool turns = false;
+        // Runs ended for having lost each coin, or -1 once some run collected it.
+        std::vector<int> coinMisses;
         bool portals = false;
         std::vector<Gate> gates;
         std::vector<Node> nodes;
