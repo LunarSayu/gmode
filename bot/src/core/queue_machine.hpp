@@ -22,9 +22,13 @@ namespace queue {
     inline constexpr double OPEN_TIMEOUT = 120;
     inline constexpr double AUTO_PLAY_LIMIT = 15 * 60;
     inline constexpr int PAGE_SIZE = 10;
+    // Downloads of one level without any reply, and requests that the server answered with "nothing".
     inline constexpr int MAX_TRIES = 3;
-    // The same for a search that has already shown there is more to come.
-    inline constexpr int MAX_KNOWN_TRIES = 10;
+    inline constexpr int MAX_EMPTY = 2;
+    // Without a single reply since the start the queue pauses after this many requests.
+    inline constexpr int MAX_SILENT = 10;
+    // Seconds the bot searches for a path in auto mode.
+    inline constexpr int AUTO_SOLVE_LIMIT = 120;
     inline constexpr int MAX_DEATHS = 3;
     inline constexpr int MAX_UNCOUNTED = 3;
     inline constexpr size_t RECENT_SIZE = 20;
@@ -42,6 +46,8 @@ namespace queue {
         std::string name;
         bool completed = false;
         bool downloaded = false;
+        // Set by the queue from the search that found the level.
+        Plan plan = Plan::Solve;
     };
 
     struct Entry {
@@ -70,7 +76,7 @@ namespace queue {
     };
 
     struct Command {
-        enum class Type { None, Search, Download, Open, Leave };
+        enum class Type { None, Search, Download, Open, Solve, Leave };
         Type type = Type::None;
         // The level to download or open.
         int id = 0;
@@ -102,6 +108,11 @@ namespace queue {
         int opened() const { return m_opened; }
         // The next level cannot be opened until the user leaves a level or the editor.
         bool blocked() const { return m_blocked; }
+        // Seconds the bot may search for a path in the current level.
+        int solveLimit() const {
+            auto const& settings = m_save.settings;
+            return settings.filter.mode == Mode::Solve ? settings.timeLimit : AUTO_SOLVE_LIMIT;
+        }
         int failures() const { return m_failures; }
         double secondsToRequest() const { return std::max(0.0, m_requestAt - m_now); }
 
@@ -148,7 +159,7 @@ namespace queue {
             bool ours = scene.type == Scene::Type::Level && m_opened != 0 && scene.id == m_opened;
             m_blocked = !ours && (scene.type == Scene::Type::Level || scene.type == Scene::Type::Editor);
             if (m_waiting && now >= m_replyBy) {
-                m_step == Step::Download ? downloadFailed() : searchFailed();
+                m_step == Step::Download ? downloadFailed(false) : searchFailed(false);
             }
             if (!running()) {
                 return {};
@@ -170,6 +181,9 @@ namespace queue {
                 m_stepUntil = now + OPEN_TIMEOUT;
                 return {Command::Type::Open, m_current->id};
             }
+            if (m_step == Step::Play && std::exchange(m_solveAsked, false)) {
+                return {Command::Type::Solve, m_current->id};
+            }
             if (m_step == Step::Open && now >= m_stepUntil) {
                 levelFailed("Уровень не открылся.");
             } else if (m_step == Step::Play && now >= m_stepUntil) {
@@ -187,31 +201,42 @@ namespace queue {
             m_step = Step::Choose;
             m_failures = 0;
             m_silent = 0;
+            m_empty = 0;
+            m_resumedPage = false;
             m_serverSeen = true;
             m_pageLoaded = true;
             m_pageCompleted = false;
             m_lastPage = total >= 0 ? (m_save.page + 1) * PAGE_SIZE >= total : levels.size() < PAGE_SIZE;
-            m_moreExpected = !m_lastPage;
+            auto plan = searchAt(m_save.settings.filter, m_save.stage).plan;
             for (auto const& level : levels) {
                 if (!level.completed && !m_save.skipped.contains(level.id) && !m_notDownloaded.contains(level.id)) {
                     m_batch.push_back(level);
+                    m_batch.back().plan = plan;
                 }
             }
         }
 
-        // The game reports an empty result and a dead connection in the same way.
-        void searchFailed() {
-            requestFailed();
+        // `answered`: the server did reply, which means that it has nothing for this search.
+        void searchFailed(bool answered) {
+            requestFailed(answered);
             if (m_step != Step::Search) {
                 return;
             }
             m_step = Step::Choose;
-            if (++m_silent < (m_moreExpected ? MAX_KNOWN_TRIES : MAX_TRIES)) {
+            if (!answered) {
+                if (++m_silent >= MAX_SILENT && !m_serverSeen) {
+                    end(Status::Paused, "Сервер не отвечает. Проверь интернет и нажми «Продолжить».");
+                }
                 return;
             }
             m_silent = 0;
-            m_moreExpected = false;
-            if (m_save.page > 0) {
+            m_serverSeen = true;
+            if (++m_empty < MAX_EMPTY) {
+                return;
+            }
+            m_empty = 0;
+            // A page saved long ago may lie behind the end by now.
+            if (std::exchange(m_resumedPage, false)) {
                 m_save.page = 0;
                 m_changed = true;
             } else {
@@ -230,13 +255,13 @@ namespace queue {
             }
         }
 
-        void downloadFailed() {
-            requestFailed();
+        void downloadFailed(bool answered) {
+            requestFailed(answered);
             if (m_step != Step::Download) {
                 return;
             }
             m_step = Step::Choose;
-            if (++m_tries < MAX_TRIES) {
+            if (++m_tries < (answered ? MAX_EMPTY : MAX_TRIES)) {
                 return;
             }
             // Maybe the server's fault, so this is forgotten when the game restarts.
@@ -247,15 +272,23 @@ namespace queue {
         void levelStarted() {
             if (m_step == Step::Open) {
                 m_step = Step::Play;
-                auto const& settings = m_save.settings;
-                // The solver has its own limit and may use it twice; the rest is for polishing and the playback.
-                m_stepUntil = m_now + AUTO_PLAY_LIMIT + (settings.filter.mode == Mode::Solve ? 4.0 * settings.timeLimit : 0);
+                m_stepUntil = m_now + AUTO_PLAY_LIMIT;
+                if (m_current->plan == Plan::Solve) {
+                    askSolver();
+                }
             }
         }
 
-        // Only matters for auto levels: in the other mode the solver handles deaths itself.
+        // Only matters while the level plays itself: the solver handles deaths on its own.
         void playerDied() {
-            if (m_step == Step::Play && ++m_deaths >= MAX_DEATHS) {
+            if (m_step != Step::Play || m_current->plan == Plan::Solve || ++m_deaths < MAX_DEATHS) {
+                return;
+            }
+            if (m_current->plan == Plan::WatchThenSolve) {
+                // Remembered in the level, so that after a pause the bot plays it right away.
+                m_current->plan = Plan::Solve;
+                askSolver();
+            } else {
                 levelFailed("Убивает игрока, сам себя не проходит.");
             }
         }
@@ -304,16 +337,19 @@ namespace queue {
         bool m_pageLoaded = false;
         bool m_pageCompleted = false;
         bool m_lastPage = false;
-        bool m_moreExpected = false;
+        // The page comes from the save, not from this run.
+        bool m_resumedPage = false;
         bool m_serverSeen = false;
         // A request is on its way; it may outlive the step that sent it.
         bool m_waiting = false;
         double m_replyBy = 0;
         double m_requestAt = 0;
         double m_stepUntil = 0;
-        // Failed requests in a row, and searches in a row without any reply for the current page.
+        bool m_solveAsked = false;
+        // In a row: requests without a reply, searches without a reply, and empty replies for the current page.
         int m_failures = 0;
         int m_silent = 0;
+        int m_empty = 0;
         int m_tries = 0;
         int m_deaths = 0;
         int m_uncounted = 0;
@@ -323,7 +359,6 @@ namespace queue {
             m_save.page = 0;
             m_batch.clear();
             m_pageLoaded = false;
-            m_moreExpected = false;
         }
 
         void run(Settings settings) {
@@ -333,6 +368,8 @@ namespace queue {
             m_step = Step::Leave;
             m_serverSeen = false;
             m_silent = 0;
+            m_empty = 0;
+            m_resumedPage = m_save.page > 0;
             m_deaths = 0;
             m_changed = true;
         }
@@ -360,7 +397,18 @@ namespace queue {
             m_requestAt = m_now + REQUEST_GAP;
         }
 
-        void requestFailed() {
+        void askSolver() {
+            m_solveAsked = true;
+            // The solver has its own limit; the rest is for polishing and the playback.
+            m_stepUntil = m_now + AUTO_PLAY_LIMIT + 4.0 * solveLimit();
+        }
+
+        void requestFailed(bool answered) {
+            if (answered) {
+                replied();
+                m_failures = 0;
+                return;
+            }
             m_waiting = false;
             double backoff = FIRST_BACKOFF;
             for (int i = 0; i < m_failures && backoff < MAX_BACKOFF; ++i) {
@@ -412,17 +460,12 @@ namespace queue {
 
         void nextStage() {
             m_save.page = 0;
-            m_moreExpected = false;
             m_changed = true;
             if (++m_save.stage < stageCount(m_save.settings.filter)) {
                 return;
             }
             m_save.stage = 0;
-            if (m_serverSeen) {
-                end(Status::Finished, "Новые уровни по этому фильтру закончились.");
-            } else {
-                end(Status::Paused, "Сервер не отвечает, или по этому фильтру ничего нет.");
-            }
+            end(Status::Finished, "Новые уровни по этому фильтру закончились.");
         }
 
         void record(bool completed, std::string note) {

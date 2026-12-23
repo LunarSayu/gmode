@@ -1,12 +1,16 @@
 #include "level_search.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/modify/GameLevelManager.hpp>
 
 #include <utility>
 
 using namespace geode::prelude;
 
 namespace {
+    // The reply being handled by the game right now, if the server sent a proper one.
+    std::optional<std::string> reply;
+
     // Takes one of GameLevelManager's delegate slots for the time of a request. The screen that had it stays
     // alive meanwhile, and gets the slot back only if it is still shown.
     template <class Delegate>
@@ -35,7 +39,7 @@ namespace {
 
     class Listener : public LevelManagerDelegate, public LevelDownloadDelegate {
     public:
-        void search(GJSearchObject* object, std::function<void(std::optional<level_search::Page>)> done) {
+        void search(GJSearchObject* object, std::function<void(std::optional<level_search::Page>, bool)> done) {
             auto* manager = GameLevelManager::sharedState();
             m_key = object->getKey();
             m_total = -1;
@@ -44,7 +48,7 @@ namespace {
             manager->getOnlineLevels(object);
         }
 
-        void download(int id, std::function<void(bool)> done) {
+        void download(int id, std::function<void(bool, bool)> done) {
             auto* manager = GameLevelManager::sharedState();
             m_id = id;
             m_downloaded = std::move(done);
@@ -109,22 +113,25 @@ namespace {
         std::string m_key;
         int m_total = -1;
         int m_id = 0;
-        std::function<void(std::optional<level_search::Page>)> m_searched;
-        std::function<void(bool)> m_downloaded;
+        std::function<void(std::optional<level_search::Page>, bool)> m_searched;
+        std::function<void(bool, bool)> m_downloaded;
         Slot<LevelManagerDelegate> m_searchSlot;
         Slot<LevelDownloadDelegate> m_downloadSlot;
 
         void finishSearch(std::optional<level_search::Page> page) {
             m_searchSlot.giveBack(GameLevelManager::sharedState()->m_levelManagerDelegate, this);
             if (auto done = std::exchange(m_searched, nullptr)) {
-                done(std::move(page));
+                if (!page) {
+                    log::info("queue: the server {}", reply ? "said '" + reply->substr(0, 60) + "'" : "did not answer");
+                }
+                done(std::move(page), reply.has_value());
             }
         }
 
         void finishDownload(bool success) {
             m_downloadSlot.giveBack(GameLevelManager::sharedState()->m_levelDownloadDelegate, this);
             if (auto done = std::exchange(m_downloaded, nullptr)) {
-                done(success);
+                done(success, reply.has_value());
             }
         }
     };
@@ -135,16 +142,29 @@ namespace {
     }
 }
 
-void level_search::search(queue::Search const& search, int page, std::function<void(std::optional<Page>)> done) {
+void level_search::search(queue::Search const& search, int page, std::function<void(std::optional<Page>, bool)> done) {
     // The game itself leaves out the completed levels it still has saved.
     auto type = search.query.empty() ? SearchType::Downloaded : SearchType::Search;
-    auto* object = GJSearchObject::create(type, search.query, search.difficulty, search.length, page, /* star */ false, /* uncompleted */ true, /* featured */ false,
+    auto* object = GJSearchObject::create(type, search.query, search.difficulty, search.length, page, /* star */ search.ratedOnly, /* uncompleted */ search.uncompletedOnly, /* featured */ false,
         /* songID */ 0, /* original */ false, /* twoPlayer */ false, /* customSong */ false, /* songFilter */ false,
         /* noStar */ search.unratedOnly, /* coins */ false, /* epic */ false, /* legendary */ false, /* mythic */ false,
         /* onlyCompleted */ false, /* demonFilter */ 0, /* folder */ 0, /* searchMode */ 0);
     listener().search(object, std::move(done));
 }
 
-void level_search::download(int id, std::function<void(bool)> done) {
+void level_search::download(int id, std::function<void(bool, bool)> done) {
     listener().download(id, std::move(done));
 }
+
+class $modify(QueueLevelManager, GameLevelManager) {
+    // The game turns a failed connection into the same "-1" that the server sends when it finds nothing.
+    void onProcessHttpRequestCompleted(extension::CCHttpClient* client, extension::CCHttpResponse* response) {
+        reply.reset();
+        if (response && response->isSucceed() && response->getResponseCode() == 200) {
+            auto const& data = *response->getResponseData();
+            reply = std::string(data.begin(), data.end());
+        }
+        GameLevelManager::onProcessHttpRequestCompleted(client, response);
+        reply.reset();
+    }
+};

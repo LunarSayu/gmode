@@ -11,7 +11,9 @@
 
 // The queue as text: one "key<tab>value" per line, so that a damaged line costs only itself.
 namespace queue {
-    inline constexpr std::string_view SAVE_HEADER = "gmode-queue 1";
+    inline constexpr std::string_view SAVE_HEADER = "gmode-queue 2";
+    // Its skipped levels had no second chance with the bot, and its stages meant other searches.
+    inline constexpr std::string_view OLD_HEADER = "gmode-queue 1";
 
     inline std::string serialize(Save const& save) {
         std::string text(SAVE_HEADER);
@@ -33,6 +35,7 @@ namespace queue {
         line("mode", static_cast<int>(save.settings.filter.mode));
         line("difficulty", static_cast<int>(save.settings.filter.difficulty));
         line("length", static_cast<int>(save.settings.filter.length));
+        line("easy", static_cast<int>(save.settings.filter.easyAfterAuto));
         line("goal", save.settings.goal);
         line("limit", save.settings.timeLimit);
         line("coins", static_cast<int>(save.settings.coins));
@@ -64,7 +67,8 @@ namespace queue {
             }
         };
         auto lines = split(text, '\n');
-        if (lines[0] != SAVE_HEADER) {
+        bool old = lines[0] == OLD_HEADER;
+        if (!old && lines[0] != SAVE_HEADER) {
             return std::nullopt;
         }
         Save save;
@@ -93,6 +97,8 @@ namespace queue {
                 setEnum(save.settings.filter.difficulty, Difficulty::Demon);
             } else if (key == "length") {
                 setEnum(save.settings.filter.length, Length::Platformer);
+            } else if (key == "easy") {
+                save.settings.filter.easyAfterAuto = number != 0;
             } else if (key == "goal") {
                 save.settings.goal = number;
             } else if (key == "limit") {
@@ -112,6 +118,11 @@ namespace queue {
             } else if (key == "recent" && parts.size() == 5) {
                 save.recent.push_back({number, std::string(parts[3]), parts[2] == "1", std::string(parts[4])});
             }
+        }
+        if (old) {
+            save.skipped.clear();
+            save.stage = 0;
+            save.page = 0;
         }
         if (save.stage >= stageCount(save.settings.filter)) {
             save.stage = 0;

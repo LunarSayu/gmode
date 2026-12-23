@@ -68,12 +68,24 @@ TEST(queue_searches_by_difficulty_and_length) {
 }
 
 TEST(queue_searches_auto_levels_by_difficulty_and_by_name) {
-    CHECK(stageCount({}) == 10);
-    CHECK((searchAt({}, 0) == Search{.difficulty = "-3", .length = "0"}));
-    CHECK((searchAt({}, 1) == Search{.query = "auto", .length = "0", .unratedOnly = true}));
-    CHECK((searchAt({}, 9) == Search{.query = "auto", .length = "4", .unratedOnly = true}));
-    CHECK(stageCount({.length = Length::Any}) == 2);
-    CHECK((searchAt({.length = Length::Any}, 0) == Search{.difficulty = "-3", .length = "0,1,2,3,4"}));
+    CHECK((searchAt({}, 0) == Search{.difficulty = "-3", .length = "0", .plan = Plan::WatchThenSolve}));
+    CHECK((searchAt({}, 1) == Search{.query = "auto", .length = "0", .unratedOnly = true, .plan = Plan::Watch}));
+    CHECK((searchAt({}, 9) == Search{.query = "auto", .length = "4", .unratedOnly = true, .plan = Plan::Watch}));
+    CHECK((searchAt({.length = Length::Any}, 0) == Search{.difficulty = "-3", .length = "0,1,2,3,4", .plan = Plan::WatchThenSolve}));
+    CHECK(stageCount({.easyAfterAuto = false}) == 10);
+    CHECK(stageCount({.length = Length::Any, .easyAfterAuto = false}) == 2);
+}
+
+TEST(queue_searches_easy_and_normal_levels_after_auto_ones) {
+    CHECK(stageCount({}) == 16);
+    CHECK((searchAt({}, 10) == Search{.difficulty = "1", .length = "0", .ratedOnly = true}));
+    CHECK((searchAt({}, 12) == Search{.difficulty = "1", .length = "2", .ratedOnly = true}));
+    CHECK((searchAt({}, 13) == Search{.difficulty = "2", .length = "0", .ratedOnly = true}));
+    CHECK((searchAt({}, 15) == Search{.difficulty = "2", .length = "2", .ratedOnly = true}));
+    Filter filter{.length = Length::Long};
+    CHECK(stageCount(filter) == 4);
+    CHECK((searchAt(filter, 2) == Search{.difficulty = "1", .length = "3", .ratedOnly = true}));
+    CHECK((searchAt(filter, 3) == Search{.difficulty = "2", .length = "3", .ratedOnly = true}));
 }
 
 TEST(queue_plays_levels_up_to_the_goal) {
@@ -126,7 +138,7 @@ TEST(queue_backs_off_and_recovers) {
     for (int i = 0; i < 12; ++i) {
         CHECK(game.next().type == Type::Download);
         double failed = game.now;
-        game.queue.downloadFailed();
+        game.queue.downloadFailed(false);
         CHECK(game.queue.secondsToRequest() >= pause);
         CHECK(game.queue.secondsToRequest() <= MAX_BACKOFF);
         pause = game.queue.secondsToRequest();
@@ -177,44 +189,120 @@ TEST(queue_goes_from_short_to_long) {
     CHECK(game.queue.save().status == Status::Finished);
 }
 
-TEST(queue_takes_repeated_silence_for_an_empty_search) {
+TEST(queue_moves_on_soon_when_the_server_has_nothing) {
     Game game;
-    game.queue.start({.filter = {Mode::Solve, Difficulty::Any, Length::Tiny}});
-    for (int i = 0; i < MAX_TRIES; ++i) {
+    game.queue.start({});
+    game.next();
+    game.queue.searchFailed(false);
+    double started = game.now;
+    for (int i = 0; i < 2 * MAX_EMPTY; ++i) {
         CHECK(game.next().type == Type::Search);
-        game.queue.searchFailed();
+        CHECK(game.queue.save().stage == i / MAX_EMPTY);
+        game.queue.searchFailed(true);
+        // The pause of the failure before does not carry over.
+        CHECK(game.queue.secondsToRequest() == REQUEST_GAP);
+        CHECK(game.queue.failures() == 0);
     }
-    CHECK(game.next().type == Type::None);
-    CHECK(game.queue.save().status == Status::Paused);
+    CHECK(game.queue.save().stage == 2);
+    CHECK(game.now - started < 60);
 }
 
-TEST(queue_keeps_trying_when_more_levels_are_known) {
+TEST(queue_does_not_take_a_dead_connection_for_an_empty_search) {
     Game game;
     game.queue.start(tiny());
     game.next();
     game.queue.pageFound({}, 500);
-    for (int i = 0; i < MAX_TRIES + 2; ++i) {
+    for (int i = 0; i < 2 * MAX_SILENT; ++i) {
         CHECK(game.next().type == Type::Search);
-        game.queue.searchFailed();
+        game.queue.searchFailed(false);
     }
-    CHECK(game.next().type == Type::Search);
-    CHECK(game.queue.save().page == 1);
+    CHECK(game.queue.running());
+    CHECK(game.queue.save().stage == 0 && game.queue.save().page == 1);
+    CHECK(game.queue.secondsToRequest() == MAX_BACKOFF);
 }
 
-TEST(queue_skips_a_level_that_kills) {
+TEST(queue_pauses_when_the_server_never_answers) {
+    Game game;
+    game.queue.start(tiny());
+    for (int i = 0; i < MAX_SILENT; ++i) {
+        CHECK(game.next().type == Type::Search);
+        game.queue.searchFailed(false);
+    }
+    CHECK(game.queue.save().status == Status::Paused);
+}
+
+TEST(queue_goes_back_from_a_saved_page_behind_the_end) {
+    Save save;
+    save.settings = tiny();
+    save.status = Status::Paused;
+    save.page = 3;
+    Game game;
+    game.queue = Queue(save);
+    game.queue.resume(tiny());
+    for (int i = 0; i < 2 * MAX_EMPTY; ++i) {
+        CHECK(game.next().type == Type::Search);
+        CHECK(game.queue.save().page == (i < MAX_EMPTY ? 3 : 0));
+        CHECK(game.queue.save().stage == 0);
+        game.queue.searchFailed(true);
+    }
+    CHECK(game.queue.save().stage == 1);
+}
+
+TEST(queue_gives_a_deadly_auto_level_to_the_bot) {
     Game game;
     game.queue.start(tiny());
     game.next();
     game.queue.pageFound(levels(1, 10), 500);
     game.open(1);
     for (int i = 0; i < MAX_DEATHS; ++i) {
-        CHECK(game.queue.step() == Step::Play);
+        CHECK(game.tick().type == Type::None);
         game.queue.playerDied();
     }
-    CHECK(game.queue.step() == Step::Leave);
+    CHECK(game.tick().type == Type::Solve);
+    CHECK(game.tick().type == Type::None);
+    CHECK(game.queue.solveLimit() == AUTO_SOLVE_LIMIT);
+    CHECK(game.queue.step() == Step::Play);
+    CHECK(game.queue.save().skipped.empty());
+    // After a pause the bot plays it right away.
+    game.queue.pause("test");
+    game.queue.resume(tiny());
+    CHECK(game.open(1));
+    CHECK(game.tick().type == Type::Solve);
+    game.queue.levelFailed("no path");
     CHECK(game.queue.save().skipped.contains(1));
-    CHECK(game.queue.save().completed == 0);
     CHECK(game.open(2));
+    CHECK(game.tick().type == Type::None);
+}
+
+TEST(queue_skips_a_deadly_level_found_by_name) {
+    Game game;
+    game.queue.start(tiny());
+    game.next();
+    game.queue.pageFound({}, 0);
+    game.next();
+    CHECK(game.queue.save().stage == 1);
+    game.queue.pageFound(levels(1, 10), 500);
+    game.open(1);
+    for (int i = 0; i < MAX_DEATHS; ++i) {
+        game.queue.playerDied();
+    }
+    CHECK(game.queue.save().skipped.contains(1));
+}
+
+TEST(queue_solves_easy_levels_after_the_auto_ones) {
+    Game game;
+    game.queue.start(tiny(1));
+    for (int stage = 0; stage < autoStages(Length::Tiny); ++stage) {
+        game.next();
+        game.queue.pageFound({}, 0);
+    }
+    CHECK(game.next().type == Type::Search);
+    game.queue.pageFound(levels(1, 10), 500);
+    CHECK(game.open(1));
+    CHECK(game.tick().type == Type::Solve);
+    game.queue.levelCompleted(1, true);
+    game.next(60);
+    CHECK(game.queue.save().status == Status::Finished);
 }
 
 TEST(queue_skips_a_level_that_never_ends) {
@@ -296,7 +384,7 @@ TEST(queue_starts_over_with_another_filter_only) {
 
 TEST(queue_save_survives_a_restart_paused) {
     Save save;
-    save.settings = {.filter = {Mode::Solve, Difficulty::Harder, Length::Long}, .goal = 7, .timeLimit = 90, .coins = true};
+    save.settings = {.filter = {Mode::Solve, Difficulty::Harder, Length::Long, false}, .goal = 7, .timeLimit = 90, .coins = true};
     save.status = Status::Running;
     save.completed = 3;
     save.page = 4;
@@ -381,4 +469,11 @@ TEST(queue_does_not_open_over_the_users_level) {
     CHECK(game.next(60).type == Type::None);
     game.scene = {};
     CHECK(game.next().type == Type::Open);
+}
+
+TEST(queue_save_of_the_first_version_gives_skipped_levels_another_chance) {
+    auto loaded = parse("gmode-queue 1\ncompleted\t9\nstage\t4\npage\t2\nskip\t72131\n");
+    CHECK(loaded.has_value());
+    CHECK(loaded->completed == 9);
+    CHECK(loaded->skipped.empty() && loaded->stage == 0 && loaded->page == 0);
 }

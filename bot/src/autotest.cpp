@@ -2,6 +2,7 @@
 #include "autotest_profiler.hpp"
 #include "bot.hpp"
 #include "level_queue.hpp"
+#include "level_search.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
@@ -72,6 +73,40 @@ namespace {
         }
     }
 
+    void probeSearch(size_t index);
+
+    void probeSearchAt(std::chrono::steady_clock::time_point when, size_t index) {
+        if (std::chrono::steady_clock::now() >= when) {
+            probeSearch(index);
+        } else {
+            Loader::get()->queueInMainThread([when, index] { probeSearchAt(when, index); });
+        }
+    }
+
+    // "queue probe" finds out which part of the search by name the server refuses.
+    void probeSearch(size_t index) {
+        using queue::Search;
+        static std::array<Search, 5> const searches{{
+            {.query = "auto", .uncompletedOnly = false},
+            {.query = "auto", .length = "0", .uncompletedOnly = false},
+            {.query = "auto", .unratedOnly = true, .uncompletedOnly = false},
+            {.query = "auto"},
+            {.length = "0", .unratedOnly = true, .uncompletedOnly = false},
+        }};
+        if (index == searches.size()) {
+            endTest("search probe done");
+            return;
+        }
+        auto const& search = searches[index];
+        log::info("autotest: search {}: name '{}', length {}, unrated only {}, uncompleted only {}", index + 1, search.query,
+            search.length, search.unratedOnly, search.uncompletedOnly);
+        level_search::search(search, 0, [index](std::optional<level_search::Page> page, bool answered) {
+            log::info("autotest: search {}: {} levels of {}, answered {}", index + 1, page ? page->levels.size() : 0,
+                page ? page->total : 0, answered);
+            probeSearchAt(std::chrono::steady_clock::now() + std::chrono::seconds(8), index + 1);
+        });
+    }
+
     int countCoins(GJBaseGameLayer* layer) {
         int count = 0;
         for (auto [id, object] : CCDictionaryExt<int, GameObject*>(layer->m_collectedItems)) {
@@ -106,6 +141,10 @@ class $modify(AutotestMenu, MenuLayer) {
         }
         if (text.unwrap().starts_with("queue")) {
             quitAfter = text.unwrap().find("quit") != std::string::npos;
+            if (text.unwrap().find("probe") != std::string::npos) {
+                Loader::get()->queueInMainThread([] { probeSearch(0); });
+                return true;
+            }
             bool resume = text.unwrap().find("resume") != std::string::npos;
             int goal = numberAfter(text.unwrap(), "queue");
             Loader::get()->queueInMainThread([resume, goal] {
