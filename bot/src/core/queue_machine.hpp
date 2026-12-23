@@ -76,6 +76,13 @@ namespace queue {
         int id = 0;
     };
 
+    // What the game shows. `id` is the level's online id.
+    struct Scene {
+        enum class Type { Menu, Fade, Level, Editor };
+        Type type = Type::Menu;
+        int id = 0;
+    };
+
     enum class Step { Leave, Choose, Search, Download, Ready, Open, Play };
 
     class Queue {
@@ -91,6 +98,10 @@ namespace queue {
         Step step() const { return m_step; }
         bool running() const { return m_save.status == Status::Running; }
         std::optional<Level> const& current() const { return m_current; }
+        // The level on the screen that the queue has opened, 0 if there is none.
+        int opened() const { return m_opened; }
+        // The next level cannot be opened until the user leaves a level or the editor.
+        bool blocked() const { return m_blocked; }
         int failures() const { return m_failures; }
         double secondsToRequest() const { return std::max(0.0, m_requestAt - m_now); }
 
@@ -128,9 +139,14 @@ namespace queue {
             }
         }
 
-        // `sceneFree`: the game shows a menu, so a level can be opened.
-        Command update(double now, bool sceneFree) {
+        Command update(double now, Scene scene) {
+            bool free = scene.type == Scene::Type::Menu;
             m_now = now;
+            if (free) {
+                m_opened = 0;
+            }
+            bool ours = scene.type == Scene::Type::Level && m_opened != 0 && scene.id == m_opened;
+            m_blocked = !ours && (scene.type == Scene::Type::Level || scene.type == Scene::Type::Editor);
             if (m_waiting && now >= m_replyBy) {
                 m_step == Step::Download ? downloadFailed() : searchFailed();
             }
@@ -138,8 +154,8 @@ namespace queue {
                 return {};
             }
             if (m_step == Step::Leave) {
-                if (!sceneFree) {
-                    return {Command::Type::Leave};
+                if (!free) {
+                    return {ours ? Command::Type::Leave : Command::Type::None};
                 }
                 m_step = Step::Choose;
             }
@@ -148,7 +164,8 @@ namespace queue {
                     return command;
                 }
             }
-            if (m_step == Step::Ready && sceneFree) {
+            if (m_step == Step::Ready && free) {
+                m_opened = m_current->id;
                 m_step = Step::Open;
                 m_stepUntil = now + OPEN_TIMEOUT;
                 return {Command::Type::Open, m_current->id};
@@ -277,6 +294,8 @@ namespace queue {
         Save m_save;
         Step m_step = Step::Leave;
         bool m_changed = false;
+        int m_opened = 0;
+        bool m_blocked = false;
         double m_now = 0;
         // Levels of the loaded page still to be played.
         std::deque<Level> m_batch;
@@ -395,7 +414,7 @@ namespace queue {
             m_save.page = 0;
             m_moreExpected = false;
             m_changed = true;
-            if (++m_save.stage < stageCount(m_save.settings.filter.length)) {
+            if (++m_save.stage < stageCount(m_save.settings.filter)) {
                 return;
             }
             m_save.stage = 0;

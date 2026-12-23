@@ -29,6 +29,8 @@ namespace {
     struct State {
         queue::Queue queue;
         double clock = 0;
+        // Whether the queue was running a frame ago.
+        bool wasRunning = false;
         bool solving = false;
         bool playbackDied = false;
         // Inside the game's levelComplete, which leaves some levels by itself.
@@ -69,16 +71,30 @@ namespace {
         }
     }
 
-    bool isCurrent(PlayLayer* layer) {
-        auto const& current = state().queue.current();
-        return current && layer->m_level->m_levelID.value() == current->id;
+    bool isOurs(PlayLayer* layer) {
+        int opened = state().queue.opened();
+        return opened != 0 && layer->m_level->m_levelID.value() == opened;
     }
 
-    // No level, no editor and no fade between screens.
-    bool sceneFree() {
-        auto* scene = CCDirector::get()->getRunningScene();
-        return scene && !typeinfo_cast<CCTransitionScene*>(scene) && !CCDirector::get()->getNextScene() && !PlayLayer::get() &&
-            !LevelEditorLayer::get();
+    queue::Scene currentScene() {
+        using Type = queue::Scene::Type;
+        if (auto* play = PlayLayer::get()) {
+            return {Type::Level, play->m_level->m_levelID.value()};
+        }
+        if (LevelEditorLayer::get()) {
+            return {Type::Editor};
+        }
+        auto* director = CCDirector::get();
+        auto* scene = director->getRunningScene();
+        bool fading = !scene || director->getNextScene() || typeinfo_cast<CCTransitionScene*>(scene);
+        return {fading ? Type::Fade : Type::Menu};
+    }
+
+    void stopBot() {
+        solver::stop();
+        if (bot::mode() != bot::Mode::Idle) {
+            bot::stop();
+        }
     }
 
     template <class Layer>
@@ -126,10 +142,7 @@ namespace {
             return;
         }
         s.leaveAt = s.clock + LEAVE_RETRY;
-        solver::stop();
-        if (bot::mode() != bot::Mode::Idle) {
-            bot::stop();
-        }
+        stopBot();
         if (end) {
             end->onMenu(nullptr);
         } else {
@@ -144,8 +157,10 @@ namespace {
                 break;
             case Command::Type::Search: {
                 auto const& save = s.queue.save();
-                log::info("queue: searching, stage {}, page {}", save.stage, save.page);
-                level_search::search(save.settings.filter, save.stage, save.page, [](std::optional<level_search::Page> page) {
+                auto search = queue::searchAt(save.settings.filter, save.stage);
+                log::info("queue: searching '{}', difficulty {}, length {}, page {}", search.query, search.difficulty, search.length,
+                    save.page);
+                level_search::search(search, save.page, [](std::optional<level_search::Page> page) {
                     log::info("queue: search {}, {} levels of {}", page ? "done" : "failed", page ? page->levels.size() : 0,
                         page ? page->total : 0);
                     page ? state().queue.pageFound(page->levels, page->total) : state().queue.searchFailed();
@@ -214,14 +229,17 @@ namespace {
                 s.queue.levelFailed("Убивает игрока, сам себя не проходит.");
             }
         }
-        bool wasRunning = s.queue.running();
-        carryOut(s.queue.update(s.clock, sceneFree()));
+        carryOut(s.queue.update(s.clock, currentScene()));
         if (s.queue.takeChanged()) {
             writeSave();
         }
-        if (wasRunning && !s.queue.running()) {
+        if (s.wasRunning && !s.queue.running()) {
+            if (play && isOurs(play)) {
+                stopBot();
+            }
             log::info("queue: ended, {} completed, {}", s.queue.save().completed, s.queue.save().message);
         }
+        s.wasRunning = s.queue.running();
     }
 
     class Ticker : public CCObject {
@@ -239,14 +257,6 @@ namespace {
         }();
         (void)ticker;
     }
-
-    bool editorIsOpen() {
-        if (!LevelEditorLayer::get()) {
-            return false;
-        }
-        Notification::create("Сначала выйди из редактора", NotificationIcon::Warning)->show();
-        return true;
-    }
 }
 
 queue::Queue const& level_queue::state() {
@@ -254,19 +264,15 @@ queue::Queue const& level_queue::state() {
 }
 
 void level_queue::start(queue::Settings settings) {
-    if (!editorIsOpen()) {
-        ::state().leaveAt = 0;
-        ::state().queue.start(settings);
-        ensureTicking();
-    }
+    ::state().leaveAt = 0;
+    ::state().queue.start(settings);
+    ensureTicking();
 }
 
 void level_queue::resume(queue::Settings settings) {
-    if (!editorIsOpen()) {
-        ::state().leaveAt = 0;
-        ::state().queue.resume(settings);
-        ensureTicking();
-    }
+    ::state().leaveAt = 0;
+    ::state().queue.resume(settings);
+    ensureTicking();
 }
 
 void level_queue::pause() {
@@ -286,7 +292,7 @@ class $modify(QueuePlayLayer, PlayLayer) {
     void startGame() {
         PlayLayer::startGame();
         auto& s = state();
-        if (s.queue.step() != Step::Open || !isCurrent(this)) {
+        if (s.queue.step() != Step::Open || !isOurs(this)) {
             return;
         }
         s.queue.levelStarted();
@@ -297,7 +303,7 @@ class $modify(QueuePlayLayer, PlayLayer) {
 
     void levelComplete() {
         // The solver swallows completions during its search, and practice runs do not count.
-        bool real = !solver::active() && !m_isPracticeMode && !m_isTestMode && isCurrent(this);
+        bool real = !solver::active() && !m_isPracticeMode && !m_isTestMode && isOurs(this);
         int id = m_level->m_levelID.value();
         auto& s = state();
         s.completing = true;
@@ -318,7 +324,7 @@ class $modify(QueuePlayLayer, PlayLayer) {
         PlayLayer::destroyPlayer(player, object);
         // GD "kills" the player with an anticheat spike on start; that is not a real death.
         auto& s = state();
-        if (wasDead || !m_playerDied || object == m_anticheatSpike || solver::active() || s.queue.step() != Step::Play || !isCurrent(this)) {
+        if (wasDead || !m_playerDied || object == m_anticheatSpike || solver::active() || s.queue.step() != Step::Play || !isOurs(this)) {
             return;
         }
         if (s.solving) {
@@ -330,7 +336,7 @@ class $modify(QueuePlayLayer, PlayLayer) {
 
     // Losing focus would leave the level paused until somebody comes back.
     void pauseGame(bool unfocused) {
-        if (unfocused && state().queue.running() && isCurrent(this)) {
+        if (unfocused && state().queue.running() && isOurs(this)) {
             return;
         }
         PlayLayer::pauseGame(unfocused);
@@ -339,7 +345,7 @@ class $modify(QueuePlayLayer, PlayLayer) {
     void onQuit() {
         auto& s = state();
         auto step = s.queue.step();
-        if (!s.completing && (step == Step::Open || step == Step::Play) && isCurrent(this)) {
+        if (!s.completing && (step == Step::Open || step == Step::Play) && isOurs(this)) {
             s.queue.pause("Ты вышел из уровня.");
         }
         PlayLayer::onQuit();

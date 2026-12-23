@@ -113,7 +113,7 @@ namespace queue {
                 save.recent.push_back({number, std::string(parts[3]), parts[2] == "1", std::string(parts[4])});
             }
         }
-        if (save.stage >= stageCount(save.settings.filter.length)) {
+        if (save.stage >= stageCount(save.settings.filter)) {
             save.stage = 0;
         }
         return save;

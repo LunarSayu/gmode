@@ -16,6 +16,6 @@ namespace level_search {
 
     // The callbacks get nothing or false when the game reports a failure. They may never be called at all
     // if the reply is lost; the next request replaces them.
-    void search(queue::Filter const& filter, int stage, int page, std::function<void(std::optional<Page>)> done);
+    void search(queue::Search const& search, int page, std::function<void(std::optional<Page>)> done);
     void download(int id, std::function<void(bool)> done);
 }
