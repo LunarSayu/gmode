@@ -16,8 +16,20 @@ namespace solver::detail {
         constexpr size_t IDLE_LIMIT = 180;
         // Most runs are made of whole moves; the rest flip buttons independently, which suits ships and waves.
         constexpr double MOVE_RUNS = 0.75;
-        // Decisions between the checkpoints of one run: making them is a large part of the cost.
+        // Decisions between the checkpoints of one run: making them is a large part of the cost. While runs keep
+        // getting nearer to the finish the level is easy there, and fewer do.
         constexpr size_t CELL_GAP = 12;
+        constexpr size_t EASY_GAP = 48;
+        constexpr int EASY_ATTEMPTS = 30;
+        // A run that has not got nearer to the finish for this many decisions (5 s) ends: new spots alone would
+        // let it wander for minutes, and all of that would be in the found path.
+        constexpr size_t RUN_PATIENCE = 600;
+        // How often the grid of what is where is made anew: things move.
+        constexpr size_t GRID_EVERY = 240;
+        // Per decision, the chance to press on an orb, and how long the press lasts at most: a dash goes on
+        // for as long as the button is held.
+        constexpr double ORB_PRESS = 0.2;
+        constexpr int ORB_HOLD = 600;
         // Of all the simulation, waiting runs get at most this share.
         constexpr double WAIT_SHARE = 0.2;
         // The middle of a player standing on the game's ground is no higher than this.
@@ -61,6 +73,19 @@ namespace solver::detail {
             std::vector<GameObject*> checkpoints;
             // Grouped solids and hazards: what may open or close the way.
             std::vector<GameObject*> movables;
+            std::vector<GameObject*> orbs;
+            // The same by where they are.
+            platformer::Grid movableGrid;
+            platformer::Grid checkpointGrid;
+            platformer::Grid switchGrid;
+            platformer::Grid orbGrid;
+            size_t gridAge = 0;
+            // The nearest the running exploration has got to the finish, the decision it did, whether it leans
+            // that way, and how many runs ended for not getting nearer.
+            float runNearest = platformer::DistanceField::UNREACHABLE;
+            size_t runNearedAt = 0;
+            bool leans = false;
+            int wandered = 0;
             // How far one of them was seen to move near the nearest point, to tell a door that never opens.
             float movedAtFront = 0;
             // The running wait: the decision it began at and the steps already waited before it.
@@ -200,14 +225,74 @@ namespace solver::detail {
                               p->m_isSwing, p->m_isUpsideDown, p->m_vehicleSize < 1, p->m_isSideways}) {
                 kind = kind << 1 | flag;
             }
+            kind = kind << 1 | p->m_isDashing;
             return {p->m_position.x, p->m_position.y, p->m_platformerXVelocity, p->m_yVelocity, kind};
+        }
+
+        bool isOrb(GameObjectType type) {
+            switch (type) {
+                case GameObjectType::YellowJumpRing:
+                case GameObjectType::PinkJumpRing:
+                case GameObjectType::GravityRing:
+                case GameObjectType::GreenRing:
+                case GameObjectType::DropRing:
+                case GameObjectType::RedJumpRing:
+                case GameObjectType::CustomRing:
+                case GameObjectType::DashRing:
+                case GameObjectType::GravityDashRing:
+                case GameObjectType::SpiderOrb:
+                case GameObjectType::TeleportOrb:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        void buildGrids() {
+            auto build = [](platformer::Grid& grid, std::vector<GameObject*> const& objects) {
+                grid.clear();
+                for (size_t i = 0; i < objects.size(); ++i) {
+                    auto position = objects[i]->getRealPosition();
+                    grid.add(static_cast<uint32_t>(i), position.x, position.y);
+                }
+            };
+            build(search.movableGrid, search.movables);
+            build(search.checkpointGrid, search.checkpoints);
+            build(search.switchGrid, search.switches);
+            build(search.orbGrid, search.orbs);
+            search.gridAge = 0;
+        }
+
+        // The walk key toward the finish, 0 if neither side is nearer.
+        bool touches(PlayLayer* layer, GameObject* object) {
+            auto rect = object->getObjectRect();
+            return layer->m_player1->getObjectRect().intersectsRect(rect) ||
+                (layer->m_gameState.m_isDualMode && layer->m_player2->getObjectRect().intersectsRect(rect));
+        }
+
+        bool touchesOrb(PlayLayer* layer) {
+            auto position = layer->m_player1->m_position;
+            bool touching = false;
+            search.orbGrid.around(position.x, position.y, 60, 60, [&](uint32_t i) {
+                auto* orb = search.orbs[i];
+                touching = touching || (!orb->m_isGroupDisabled && touches(layer, orb));
+            });
+            return touching;
+        }
+
+        // The walk key toward the finish, 0 if neither side is nearer.
+        buttons::Mask towardFinish(CCPoint position) {
+            float left = distanceToFinish({position.x - 60, position.y});
+            float right = distanceToFinish({position.x + 60, position.y});
+            return left < right ? buttons::LEFT : right < left ? buttons::RIGHT : 0;
         }
 
         // What the solids around the player look like now, and how far the furthest moved of them is.
         std::pair<uint64_t, float> levelState(platformer::Motion const& player) {
             uint64_t state = 0;
             float moved = 0;
-            for (size_t i = 0; i < search.movables.size(); ++i) {
+            // Some slack: things have moved since the grid was made.
+            search.movableGrid.around(player.x, player.y, platformer::NEAR_X + 100, platformer::NEAR_Y + 100, [&](uint32_t i) {
                 auto* object = search.movables[i];
                 auto now = object->getRealPosition();
                 auto start = object->m_startPosition;
@@ -218,7 +303,7 @@ namespace solver::detail {
                 if (state != before) {
                     moved = std::max(moved, ccpDistance(now, start));
                 }
-            }
+            });
             return {state, moved};
         }
 
@@ -324,6 +409,7 @@ namespace solver::detail {
                 search.highestJump, search.highestGround);
             log::info("platformer:   {} of {} switches set off by the running attempt", search.operated.size(),
                 search.switches.size());
+            log::info("platformer:   {} runs ended for wandering", search.wandered);
             log::info("platformer:   {} waiting runs, the longest {:.0f}s; now under way: {} spawns, {} moves", search.waits,
                 search.longestWait / 120.0, spawns, moves);
             std::vector<std::pair<int, std::string>> top;
@@ -346,6 +432,8 @@ namespace solver::detail {
             auto type = object->getType();
             if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && object->m_groupCount > 0) {
                 search.movables.push_back(object);
+            } else if (isOrb(type)) {
+                search.orbs.push_back(object);
             } else if (object->m_objectID == SPAWN_TRIGGER_ID) {
                 spawners.push_back(static_cast<EffectGameObject*>(object));
             }
@@ -375,6 +463,7 @@ namespace solver::detail {
                 search.checkpoints.push_back(object);
             }
         }
+        buildGrids();
         auto start = layer->m_player1->m_position;
         search.startDistance = distanceToFinish(start);
         if (!finishes.empty()) {
@@ -405,7 +494,15 @@ namespace solver::detail {
         } else if (search.ground > 0) {
             search.highestJump = std::max(search.highestJump, player->m_position.y - search.ground);
         }
+        if (++search.gridAge >= GRID_EVERY) {
+            buildGrids();
+        }
         if (k > s.base) {
+            float distance = distanceToFinish(player->m_position);
+            if (distance + platformer::DistanceField::TILE < search.runNearest) {
+                search.runNearest = distance;
+                search.runNearedAt = k;
+            }
             std::array players{motionOf(layer->m_player1), motionOf(layer->m_player2)};
             size_t count = layer->m_gameState.m_isDualMode ? 2 : 1;
             auto items = itemsHash(layer);
@@ -415,6 +512,8 @@ namespace solver::detail {
             int waited = 0;
             if (search.waiting) {
                 ++search.waitedDecisions;
+                // Standing is not wandering.
+                search.runNearedAt = k;
                 size_t standing = k - search.waitStart;
                 search.longestWait = std::max(search.longestWait, standing);
                 waited = std::min(search.waitedBefore + static_cast<int>(standing / WAIT_STEP), WAIT_STEPS);
@@ -435,7 +534,8 @@ namespace solver::detail {
             auto key = platformer::cellKey(std::span(players).first(count), s.held, progress, level);
             auto place = platformer::cellKey(std::span(players).first(count), s.held, progress);
             bool wanted = search.archive.wants(key, place, k);
-            if (wanted && k >= s.base + CELL_GAP) {
+            size_t gap = s.attempts - search.advancedAt < EASY_ATTEMPTS ? EASY_GAP : CELL_GAP;
+            if (wanted && k >= s.base + gap) {
                 addCell(layer, key, place, platformer::sectorKey(players[0], progress), k, waited);
             }
             // Only new spots keep a run going: speeds, buttons and things that move for ever give old spots new
@@ -447,40 +547,50 @@ namespace solver::detail {
                 platformerRestart(layer);
                 return false;
             }
+            if (!search.waiting && k > search.runNearedAt + RUN_PATIENCE) {
+                ++search.wandered;
+                platformerRestart(layer);
+                return false;
+            }
         }
         s.want = search.waiting ? 0
-            : search.useMoves ? search.moves.next(s.want, s.random)
+            : search.useMoves ? search.moves.next(s.want, s.random, search.leans ? towardFinish(player->m_position) : 0)
             : platformer::nextHeld(s.want, {s.pressChance, s.releaseChance, search.turnChance}, s.random);
+        if (!search.waiting && !(s.want & buttons::JUMP) && touchesOrb(layer) &&
+            std::bernoulli_distribution(ORB_PRESS)(s.random)) {
+            s.want |= buttons::JUMP;
+            search.moves.hold = platformer::Moves::span(1, ORB_HOLD, s.random);
+        }
         return true;
     }
 
     void platformerTouch(PlayLayer* layer) {
-        auto touches = [&](GameObject* object) {
-            auto rect = object->getObjectRect();
-            return layer->m_player1->getObjectRect().intersectsRect(rect) ||
-                (layer->m_gameState.m_isDualMode && layer->m_player2->getObjectRect().intersectsRect(rect));
-        };
-        auto collect = [&](std::vector<GameObject*> const& objects, std::vector<GameObject*>& got) {
-            for (auto* object : objects) {
-                if (std::ranges::find(got, object) == got.end() && !object->m_isGroupDisabled && touches(object)) {
-                    got.push_back(object);
-                    log::debug("platformer: touched object {} at {:.0f}", object->m_objectID, object->getPositionX());
-                }
-            }
-        };
-        collect(search.checkpoints, search.touched);
         auto position = layer->m_player1->m_position;
-        for (size_t i = 0; i < search.switches.size(); ++i) {
+        // Only what is near: levels have thousands of checkpoints, and their rects are not worth asking for.
+        search.checkpointGrid.around(position.x, position.y, 100, 100, [&](uint32_t i) {
+            auto* object = search.checkpoints[i];
+            if (std::abs(object->getPositionX() - position.x) < platformer::SECTOR &&
+                std::ranges::find(search.touched, object) == search.touched.end() && !object->m_isGroupDisabled &&
+                touches(layer, object)) {
+                search.touched.push_back(object);
+                log::debug("platformer: touched level checkpoint at {:.0f}", object->getPositionX());
+            }
+        });
+        search.switchGrid.around(position.x, position.y, 100, 100, [&](uint32_t i) {
             auto* object = search.switches[i];
-            // Most are far away: their rects are not worth asking for.
             if (std::abs(object->getPositionX() - position.x) < platformer::SECTOR &&
                 std::ranges::find(search.operated, i) == search.operated.end() && !object->m_isGroupDisabled &&
-                touches(object)) {
+                touches(layer, object)) {
                 search.operated.push_back(i);
             }
-        }
+        });
         if (s.coins) {
-            collect(s.coinObjects, s.pickedCoins);
+            for (auto* coin : s.coinObjects) {
+                if (std::ranges::find(s.pickedCoins, coin) == s.pickedCoins.end() && !coin->m_isGroupDisabled &&
+                    touches(layer, coin)) {
+                    s.pickedCoins.push_back(coin);
+                }
+            }
         }
     }
 
@@ -527,6 +637,12 @@ namespace solver::detail {
         search.moves = {};
         // Where the run stands now is not where the last one stood.
         search.ground = 0;
+        // Things are back where they were when the cell was taken.
+        buildGrids();
+        search.runNearest = key ? distanceToFinish(s.cells.at(*key).position) : search.startDistance;
+        search.runNearedAt = s.base;
+        // Half of the runs lean toward the finish, unless that has stopped helping.
+        search.leans = std::bernoulli_distribution(stale > platformer::STUCK_PATIENCE ? 0.1 : 0.5)(s.random);
         // A cell taken in the middle of a jump holds on for a while.
         if (s.want & buttons::JUMP) {
             search.moves.hold = std::uniform_int_distribution<int>(1, 40)(s.random);
