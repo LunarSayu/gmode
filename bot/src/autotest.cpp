@@ -86,6 +86,17 @@ namespace {
         }
     }
 
+    void openLevel(int id) {
+        auto* manager = GameLevelManager::sharedState();
+        auto* level = isMainLevel(id) ? manager->getMainLevel(id, false) : manager->getSavedLevel(id);
+        if (!level || (!isMainLevel(id) && level->m_levelString.empty())) {
+            endTest("the level has no data");
+            return;
+        }
+        log::info("autotest: opening {} '{}', data {} bytes", id, std::string(level->m_levelName), level->m_levelString.size());
+        CCDirector::get()->replaceScene(PlayLayer::scene(level, false));
+    }
+
     // "queue 4 solve insane limit90" lets the bot find the way through levels of that difficulty.
     queue::Settings queueSettings(std::string const& text) {
         queue::Settings settings{.goal = numberAfter(text, "queue")};
@@ -220,16 +231,13 @@ class $modify(AutotestMenu, MenuLayer) {
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
         pending = true;
         Loader::get()->queueInMainThread([id] {
-            auto* manager = GameLevelManager::sharedState();
-            auto* level = isMainLevel(id) ? manager->getMainLevel(id, false) : manager->getSavedLevel(id);
-            if (!level) {
-                log::info("autotest: level {} is not saved locally", id);
-                pending = false;
-                endTest("no such level");
+            auto* saved = GameLevelManager::sharedState()->getSavedLevel(id);
+            if (isMainLevel(id) || (saved && !saved->m_levelString.empty())) {
+                openLevel(id);
                 return;
             }
-            log::info("autotest: opening {} '{}', data {} bytes", id, std::string(level->m_levelName), level->m_levelString.size());
-            CCDirector::get()->replaceScene(PlayLayer::scene(level, false));
+            log::info("autotest: downloading {}", id);
+            level_search::download(id, [id](bool success, bool) { success ? openLevel(id) : endTest("no such level"); });
         });
         return true;
     }
