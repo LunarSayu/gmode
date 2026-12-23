@@ -25,6 +25,10 @@ namespace {
     uint64_t probeTicks = 0;
     int probeFrames = 0;
     int frames = 0;
+    // A checksum of the player's way through the first ticks of a search: equal sums mean equal physics.
+    constexpr uint64_t CHECKED_TICKS = 40000;
+    uint64_t wayTicks = 0;
+    uint64_t waySum = 0;
     solver::Options options;
     int portalEvents = 0;
     std::map<std::string, double> profile;
@@ -152,6 +156,15 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
         ++probeTicks;
+        if (solver::active() && wayTicks < CHECKED_TICKS) {
+            for (double value : {double(m_player1->m_position.x), double(m_player1->m_position.y), m_player1->m_yVelocity,
+                                 double(m_gameState.m_currentProgress)}) {
+                waySum = (waySum ^ std::bit_cast<uint64_t>(value)) * 0x100000001b3;
+            }
+            if (++wayTicks % 10000 == 0) {
+                log::info("autotest: way checksum after {} ticks: {:016x}", wayTicks, waySum);
+            }
+        }
         GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
     }
 
