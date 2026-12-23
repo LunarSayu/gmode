@@ -1,5 +1,8 @@
 #include "respawn.hpp"
 
+#include <span>
+#include <unordered_set>
+
 using namespace geode::prelude;
 
 namespace solver::detail {
@@ -25,15 +28,48 @@ namespace solver::detail {
             ++s.attempts;
         }
 
-        // GD resets every object of the level on a respawn, which takes milliseconds on big levels. Plain blocks,
-        // hazards and decoration outside of any group never change during a run, so they are left out.
-        bool changesDuringRun(GameObject* object) {
+        // GD resets every object of the level on a respawn, which takes milliseconds on big levels. Plain blocks and
+        // hazards outside of any group never change during a run. Decoration does, but the search does not draw it
+        // and nothing collides with it, so it can wait, unless triggers take their center or destination from it.
+        // Now and then everything is reset, or moves replayed from checkpoints would carry it further and further away.
+        constexpr int FULL_RESET_EVERY = 25;
+
+        // The groups that triggers move other groups around or towards, and that teleports lead to.
+        std::unordered_set<int> centerGroups(PlayLayer* layer) {
+            std::unordered_set<int> groups;
+            for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+                auto* effect = typeinfo_cast<EffectGameObject*>(object);
+                if (!effect) {
+                    continue;
+                }
+                groups.insert({effect->m_centerGroupID, effect->m_targetModCenterID, effect->m_rotationTargetID});
+                if (typeinfo_cast<TeleportPortalObject*>(object)) {
+                    groups.insert(effect->m_targetGroupID);
+                }
+                // A remap can turn any group into a center.
+                if (auto* spawn = typeinfo_cast<SpawnTriggerGameObject*>(object)) {
+                    for (auto const& remap : spawn->m_remapObjects) {
+                        groups.insert({remap.m_groupID, remap.m_oldGroupID, remap.m_chance});
+                    }
+                }
+            }
+            groups.erase(0);
+            return groups;
+        }
+
+        bool mattersToRuns(GameObject* object, std::unordered_set<int> const& centers) {
+            std::span<short const> groups;
+            if (object->m_groups) {
+                groups = {object->m_groups->data(), static_cast<size_t>(object->m_groupCount)};
+            }
             switch (object->getType()) {
                 case GameObjectType::Solid:
                 case GameObjectType::Hazard:
                 case GameObjectType::Slope:
+                    return !groups.empty() || typeid(*object) != typeid(GameObject);
                 case GameObjectType::Decoration:
-                    return object->m_groupCount > 0 || typeid(*object) != typeid(GameObject);
+                    return typeinfo_cast<EffectGameObject*>(object) || object->m_hasGroupParentsString ||
+                        std::ranges::any_of(groups, [&](int group) { return centers.contains(group); });
                 default:
                     return true;
             }
@@ -41,9 +77,10 @@ namespace solver::detail {
 
         void resetLevel(PlayLayer* layer) {
             if (!s.changingObjects) {
+                auto centers = centerGroups(layer);
                 s.changingObjects = CCArray::create();
                 for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
-                    if (changesDuringRun(object)) {
+                    if (mattersToRuns(object, centers)) {
                         s.changingObjects->addObject(object);
                     }
                 }
@@ -53,7 +90,7 @@ namespace solver::detail {
                 return;
             }
             // The check from the start runs under the conditions of the playback, which resets everything.
-            if (s.phase == Phase::Verify) {
+            if (s.phase == Phase::Verify || s.attempts % FULL_RESET_EVERY == 0) {
                 layer->resetLevel();
                 return;
             }
