@@ -27,9 +27,6 @@ namespace {
 
     Outcome lastOutcome = Outcome::None;
 
-    // Deciding what to draw takes a third of a tick on big levels, so the search skips it between frames.
-    bool drawing = false;
-
     bool isSearching(GJBaseGameLayer* layer) {
         return s.active && layer == PlayLayer::get();
     }
@@ -303,12 +300,6 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
                 endRun(layer);
             }
         }
-        // Only the last tick of a frame is seen.
-        if (s.active) {
-            drawing = true;
-            layer->updateVisibility(TICK);
-            drawing = false;
-        }
         if (s.active && checkTimeLimit(layer)) {
             report(layer);
         }
@@ -316,8 +307,11 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
 };
 
 class $modify(SolverPlayLayer, PlayLayer) {
+    // Deciding what to draw takes a third of a tick on big levels, so the search leaves the level undrawn. Not even
+    // single ticks can be drawn: enter effects would stay half done and shift objects. The final check runs drawn,
+    // under the same conditions as the playback.
     void updateVisibility(float dt) {
-        if (!s.active || drawing) {
+        if (!s.active || s.phase == Phase::Verify) {
             PlayLayer::updateVisibility(dt);
         } else {
             preUpdateVisibility(dt);

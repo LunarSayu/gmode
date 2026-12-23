@@ -35,6 +35,9 @@ namespace {
             ImGui::SameLine(340);
             ImGui::Text("Монет: %d из %d", progress.coins, progress.requiredCoins);
         }
+        if (progress.requiredItems > 0) {
+            ImGui::Text("Предметов для монет: %d из %d", progress.items, progress.requiredItems);
+        }
     }
 }
 

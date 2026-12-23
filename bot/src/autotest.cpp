@@ -1,6 +1,7 @@
 // Development harness, built only with `build.ps1 -Autotest`: <save dir>/autotest with a level id runs the solver.
 #include "autotest_profiler.hpp"
 #include "bot.hpp"
+#include "level_queue.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
@@ -53,6 +54,15 @@ namespace {
         }
     }
 
+    // "queue 5" plays five auto levels, "queue resume" goes on with the saved queue.
+    void waitForQueue() {
+        if (level_queue::state().running()) {
+            Loader::get()->queueInMainThread(waitForQueue);
+        } else {
+            endTest("queue ended");
+        }
+    }
+
     int countCoins(GJBaseGameLayer* layer) {
         int count = 0;
         for (auto [id, object] : CCDictionaryExt<int, GameObject*>(layer->m_collectedItems)) {
@@ -83,6 +93,17 @@ class $modify(AutotestMenu, MenuLayer) {
                         level->m_levelString.size());
                 }
             }
+            return true;
+        }
+        if (text.unwrap().starts_with("queue")) {
+            quitAfter = text.unwrap().find("quit") != std::string::npos;
+            bool resume = text.unwrap().find("resume") != std::string::npos;
+            int goal = numberAfter(text.unwrap(), "queue");
+            Loader::get()->queueInMainThread([resume, goal] {
+                log::info("autotest: queue starts, completed online levels {}", level_queue::completedInGame());
+                resume ? level_queue::resume(level_queue::state().save().settings) : level_queue::start({.goal = goal});
+                waitForQueue();
+            });
             return true;
         }
         int id = std::atoi(text.unwrap().c_str());

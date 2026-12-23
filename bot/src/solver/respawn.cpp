@@ -48,6 +48,9 @@ namespace solver::detail {
                     }
                 }
                 log::info("solver: a respawn resets {} of {} objects", s.changingObjects->count(), layer->m_objects->count());
+                // The level may have been played before the search: once everything has to be put back.
+                layer->resetLevel();
+                return;
             }
             auto* all = std::exchange(layer->m_objects, s.changingObjects.data());
             layer->resetLevel();
