@@ -18,6 +18,14 @@ namespace solver::detail {
         constexpr size_t CELL_GAP = 12;
         // Attempts without getting nearer to the finish before the search counts as stuck.
         constexpr int STUCK_PATIENCE = 400;
+        // Levels open ways on timers: some runs stand still instead of exploring, far more often when stuck,
+        // for as long as something is under way but no longer than 40 s of level time.
+        constexpr double WAIT_CHANCE = 0.02;
+        constexpr double STUCK_WAIT_CHANCE = 0.1;
+        constexpr size_t WAIT_LIMIT = 4800;
+        // A waiting run leaves a cell every 4 s, so another run can wait on from there.
+        constexpr size_t WAIT_STEP = 480;
+        constexpr int WAIT_STEPS = 20;
         // A checkpoint takes up to half a megabyte.
         constexpr size_t MAX_CHECKPOINTS = 3000;
         // Now and then a run begins at the level start: every cell may be a dead end.
@@ -43,6 +51,13 @@ namespace solver::detail {
             std::vector<GameObject*> movables;
             // How far one of them was seen to move near the nearest point, to tell a door that never opens.
             float movedAtFront = 0;
+            // The running wait: the decision it began at and the steps already waited before it.
+            bool waiting = false;
+            bool waitsForSign = false;
+            size_t waitStart = 0;
+            int waitedBefore = 0;
+            int waits = 0;
+            size_t longestWait = 0;
             // Level checkpoints touched by the running exploration, and by the way to each cell.
             std::vector<GameObject*> touched;
             std::unordered_map<uint64_t, std::vector<GameObject*>> touchedBy;
@@ -173,7 +188,22 @@ namespace solver::detail {
             return {state, moved};
         }
 
-        void addCell(PlayLayer* layer, uint64_t key, uint64_t sector, size_t k) {
+        // Ordered and delayed spawns not yet fired and moves still running: what waiting can be for.
+        std::pair<int, int> underWay(PlayLayer* layer) {
+            auto running = [](auto const& actions) {
+                return static_cast<int>(std::ranges::count_if(actions,
+                    [](auto const& action) { return !action.m_finished && !action.m_disabled; }));
+            };
+            auto* effects = layer->m_effectManager;
+            return {running(effects->m_spawnTriggerActions), running(effects->m_unkVector560)};
+        }
+
+        bool pending(PlayLayer* layer) {
+            auto [spawns, moves] = underWay(layer);
+            return spawns > 0 || moves > 0;
+        }
+
+        void addCell(PlayLayer* layer, uint64_t key, uint64_t sector, size_t k, int waited) {
             auto* checkpoint = layer->createCheckpoint();
             checkpoint->retain();
             s.nodes.push_back({s.parent, k, layer->m_gameState.m_currentProgress, key, std::move(s.inputs)});
@@ -214,7 +244,8 @@ namespace solver::detail {
                 search.advancedAt = s.attempts;
                 search.movedAtFront = 0;
             }
-            search.archive.put(key, sector, k, distance, static_cast<int>(search.touched.size()));
+            search.archive.put(key, sector, k, distance, static_cast<int>(search.touched.size()),
+                {layer->m_player1->m_isOnGround, pending(layer), waited});
             s.best = std::max(s.best, platformerPercent());
             for (auto forgotten : search.archive.evict(MAX_CHECKPOINTS)) {
                 auto& cell = s.cells.at(forgotten);
@@ -223,7 +254,7 @@ namespace solver::detail {
             }
         }
 
-        void report() {
+        void report(PlayLayer* layer) {
             if (secondsSince(search.reported) < REPORT_EVERY) {
                 return;
             }
@@ -237,6 +268,9 @@ namespace solver::detail {
             log::info("platformer:   best {}%, {:.0f} from the finish at {:.0f},{:.0f}, highest y {:.0f}, level checkpoints {}/{}, coins {}",
                 s.best, archive.closest(), search.closestAt.x, search.closestAt.y, search.highest, archive.stage(),
                 search.checkpoints.size(), collectedCoins());
+            auto [spawns, moves] = underWay(layer);
+            log::info("platformer:   {} waiting runs, the longest {:.0f}s; now under way: {} spawns, {} moves", search.waits,
+                search.longestWait / 120.0, spawns, moves);
             std::vector<std::pair<int, std::string>> top;
             for (auto const& [cause, count] : search.deaths) {
                 top.emplace_back(count, cause);
@@ -308,7 +342,18 @@ namespace solver::detail {
             if (s.coins) {
                 mixGoals(items, layer);
             }
-            platformer::Progress progress{items, s.coins ? collectedCoins() : 0, static_cast<int>(search.touched.size())};
+            int waited = 0;
+            if (search.waiting) {
+                size_t standing = k - search.waitStart;
+                search.longestWait = std::max(search.longestWait, standing);
+                waited = std::min(search.waitedBefore + static_cast<int>(standing / WAIT_STEP), WAIT_STEPS);
+                // Once nothing is under way the run explores on from where it stands.
+                if (standing >= WAIT_LIMIT || (search.waitsForSign && !pending(layer))) {
+                    search.waiting = false;
+                }
+            }
+            platformer::Progress progress{items, s.coins ? collectedCoins() : 0, static_cast<int>(search.touched.size()),
+                waited};
             auto [level, moved] = levelState(players[0]);
             if (ccpDistance(layer->m_player1->m_position, search.closestAt) < platformer::NEAR_X) {
                 search.movedAtFront = std::max(search.movedAtFront, moved);
@@ -316,15 +361,16 @@ namespace solver::detail {
             auto key = platformer::cellKey(std::span(players).first(count), s.held, progress, level);
             if (search.archive.wants(key, k)) {
                 if (k >= s.base + CELL_GAP) {
-                    addCell(layer, key, platformer::sectorKey(players[0], progress), k);
+                    addCell(layer, key, platformer::sectorKey(players[0], progress), k, waited);
                 }
-            } else if (++s.idle > IDLE_LIMIT) {
+            } else if (!search.waiting && ++s.idle > IDLE_LIMIT) {
                 ++search.idled;
                 platformerRestart(layer);
                 return false;
             }
         }
-        s.want = platformer::nextHeld(s.want, {s.pressChance, s.releaseChance, search.turnChance}, s.random);
+        s.want = search.waiting ? 0
+            : platformer::nextHeld(s.want, {s.pressChance, s.releaseChance, search.turnChance}, s.random);
         return true;
     }
 
@@ -355,15 +401,29 @@ namespace solver::detail {
     }
 
     void platformerRestart(PlayLayer* layer) {
-        report();
+        report(layer);
+        bool stuck = s.attempts - search.advancedAt > STUCK_PATIENCE;
+        search.waiting = std::bernoulli_distribution(stuck ? STUCK_WAIT_CHANCE : WAIT_CHANCE)(s.random);
         std::optional<uint64_t> key;
         if (!std::bernoulli_distribution(FROM_START)(s.random)) {
-            key = search.archive.pick(s.random, s.attempts - search.advancedAt > STUCK_PATIENCE);
+            key = search.archive.pick(s.random, stuck, search.waiting);
+            // No cell to wait in.
+            if (!key && search.waiting) {
+                search.waiting = false;
+                key = search.archive.pick(s.random, stuck);
+            }
         }
         if (key) {
             returnTo(layer, s.cells.at(*key));
             search.touched = search.touchedBy.at(*key);
+            if (search.waiting) {
+                ++search.waits;
+                search.waitStart = s.base;
+                search.waitedBefore = search.archive.waited(*key);
+                search.waitsForSign = pending(layer);
+            }
         } else {
+            search.waiting = false;
             restartFromStart(layer);
             search.touched.clear();
         }
