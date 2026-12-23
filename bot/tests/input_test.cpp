@@ -27,3 +27,26 @@ TEST(next_of_same_button_skips_other_buttons) {
     CHECK(macro::nextOfSameButton(inputs, 1) == inputs.size());
     CHECK(macro::nextOfSameButton(inputs, 3) == inputs.size());
 }
+
+namespace {
+    std::array<Input, 2> pairAt(uint32_t frame) {
+        return {Input{frame, 1, false, true}, Input{frame + 4, 1, false, false}};
+    }
+}
+
+TEST(put_back_takes_the_last_pairs_before_the_frame) {
+    std::vector<Input> inputs{{50, 1, false, true}, {54, 1, false, false}};
+    std::vector removed{pairAt(10), pairAt(80), pairAt(30), pairAt(20)};
+    CHECK(macro::putBack(inputs, removed, 60, 2) == 2);
+    CHECK((inputs == std::vector<Input>{{20, 1, false, true}, {24, 1, false, false}, {30, 1, false, true},
+        {34, 1, false, false}, {50, 1, false, true}, {54, 1, false, false}}));
+    CHECK((removed == std::vector{pairAt(10), pairAt(80)}));
+}
+
+TEST(put_back_stops_when_nothing_is_left_before_the_frame) {
+    std::vector<Input> inputs;
+    std::vector removed{pairAt(10), pairAt(80)};
+    CHECK(macro::putBack(inputs, removed, 60, 8) == 1);
+    CHECK(macro::putBack(inputs, removed, 60, 8) == 0);
+    CHECK(inputs.size() == 2);
+}

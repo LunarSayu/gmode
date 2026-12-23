@@ -10,10 +10,9 @@ namespace solver::detail {
         // After the search, input pairs are removed while the run still converges back to the found path
         // within this many progress units (two seconds), for at most this long.
         constexpr unsigned POLISH_HORIZON = 960;
-        constexpr auto POLISH_TIME = std::chrono::seconds(45);
-        // A polished run that fails from the start gets the last removal before the failure put back,
-        // up to this many times, before the found inputs are kept instead.
-        constexpr int VERIFY_REPAIRS = 20;
+        constexpr auto POLISH_TIME = std::chrono::seconds(20);
+        // Checks that fail again within this many progress units (two seconds) fail for the same reason.
+        constexpr unsigned SAME_SPOT = 960;
 
         // The nodes from the level start to the running exploration.
         std::vector<int> chain() {
@@ -83,16 +82,18 @@ namespace solver::detail {
     }
 
     bool repair(unsigned frame) {
-        auto culprit = std::ranges::max_element(s.removed, {}, [&](auto const& pair) {
-            return pair[0].frame < frame ? static_cast<int64_t>(pair[0].frame) : -1;
-        });
-        if (culprit == s.removed.end() || (*culprit)[0].frame >= frame || ++s.repairs > VERIFY_REPAIRS) {
+        // A check costs a run through the level, so a spot that keeps failing gets twice as much back each time.
+        s.repairBatch = frame < s.failedAt + SAME_SPOT ? std::max<size_t>(s.repairBatch * 2, 1) : 1;
+        s.failedAt = frame;
+        if (macro::putBack(s.polished, s.removed, frame, s.repairBatch) > 0) {
+            return true;
+        }
+        // Nothing left to put back before the failure: the found inputs get a check of their own, once.
+        if (s.polished == s.found) {
             return false;
         }
-        for (auto const& input : *culprit) {
-            s.polished.insert(std::ranges::lower_bound(s.polished, input.frame, {}, &macro::Input::frame), input);
-        }
-        s.removed.erase(culprit);
+        s.polished = s.found;
+        s.removed.clear();
         return true;
     }
 

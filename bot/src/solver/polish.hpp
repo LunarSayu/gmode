@@ -10,7 +10,8 @@ namespace solver::detail {
     void rejectTrial(PlayLayer* layer);
     // The trial matches the found path again from `until` on, so anchors in between no longer hold.
     void acceptTrial(PlayLayer* layer, unsigned until);
-    // The polished run failed at `frame`: puts back the last removal before it. False if there is none left.
+    // The polished run failed at `frame`: puts back the last removals before it, or everything. False if even the found
+    // inputs fail.
     bool repair(unsigned frame);
     // Replays `inputs` from the latest valid anchor at or before `frame`.
     void replayFrom(PlayLayer* layer, std::vector<macro::Input> inputs, unsigned frame);

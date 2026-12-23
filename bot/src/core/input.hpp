@@ -2,6 +2,8 @@
 
 #include "buttons.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -33,5 +35,27 @@ namespace macro {
             }
         }
         return inputs.size();
+    }
+
+    // Puts up to `count` of the removed press and release pairs back into `inputs`: the last ones that begin before
+    // `frame`. Returns how many it put back.
+    inline size_t putBack(std::vector<Input>& inputs, std::vector<std::array<Input, 2>>& removed, uint32_t frame, size_t count) {
+        size_t done = 0;
+        for (; done < count; ++done) {
+            auto last = removed.end();
+            for (auto it = removed.begin(); it != removed.end(); ++it) {
+                if ((*it)[0].frame < frame && (last == removed.end() || (*it)[0].frame > (*last)[0].frame)) {
+                    last = it;
+                }
+            }
+            if (last == removed.end()) {
+                break;
+            }
+            for (auto const& input : *last) {
+                inputs.insert(std::ranges::lower_bound(inputs, input.frame, {}, &Input::frame), input);
+            }
+            removed.erase(last);
+        }
+        return done;
     }
 }
