@@ -11,6 +11,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/utils/general.hpp>
 #include <asp/fs/fs.hpp>
+#include <imgui-cocos.hpp>
 
 using namespace geode::prelude;
 
@@ -19,6 +20,7 @@ namespace {
     bool playOnly = false;
     bool searchOnly = false;
     bool probe = false;
+    bool dump = false;
     bool profiling = false;
     autotest::Profiler profiler;
     bool quitAfter = false;
@@ -53,6 +55,26 @@ namespace {
 
     asp::fs::Path stopFile() {
         return Mod::get()->getSaveDir() / "autotest-stop";
+    }
+
+    // Writes every object as the game sees it to <save dir>/dump-<level id>.csv.
+    void dumpObjects(PlayLayer* layer) {
+        std::string text = "id,type,x,y,width,height,rotation,disabled,groups,target,center,item,class\n";
+        for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+            auto rect = object->getObjectRect();
+            std::string groups;
+            for (int i = 0; object->m_groups && i < object->m_groupCount; ++i) {
+                groups += fmt::format("{}{}", i ? "." : "", (*object->m_groups)[i]);
+            }
+            auto* effect = typeinfo_cast<EffectGameObject*>(object);
+            text += fmt::format("{},{},{:.1f},{:.1f},{:.1f},{:.1f},{:.0f},{},{},{},{},{},{}\n", object->m_objectID,
+                static_cast<int>(object->getType()), rect.getMidX(), rect.getMidY(), rect.size.width, rect.size.height,
+                object->getRotation(), static_cast<int>(object->m_isGroupDisabled), groups, effect ? effect->m_targetGroupID : 0,
+                effect ? effect->m_centerGroupID : 0, effect ? effect->m_itemID : 0, typeid(*object).name());
+        }
+        auto path = Mod::get()->getSaveDir() / fmt::format("dump-{}.csv", layer->m_level->m_levelID.value());
+        (void)asp::fs::write(path, text);
+        log::info("autotest: dumped {} objects", layer->m_objects->count());
     }
 
     void endTest(char const* result) {
@@ -128,6 +150,9 @@ class $modify(AutotestMenu, MenuLayer) {
             return true;
         }
         (void)asp::fs::removeFile(path);
+        if (text.unwrap().find("menu") != std::string::npos) {
+            ImGuiCocos::get().setVisible(true);
+        }
         if (text.unwrap().starts_with("find:")) {
             auto wanted = text.unwrap().substr(5);
             for (auto* level : CCArrayExt<GJGameLevel*>(GameLevelManager::sharedState()->getSavedLevels(false, 0))) {
@@ -160,6 +185,7 @@ class $modify(AutotestMenu, MenuLayer) {
         playOnly = text.unwrap().find("play") != std::string::npos;
         options.timeLimit = numberAfter(text.unwrap(), "limit");
         probe = text.unwrap().find("probe") != std::string::npos;
+        dump = text.unwrap().find("dump") != std::string::npos;
         profiling = text.unwrap().find("profile") != std::string::npos;
         searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
@@ -277,6 +303,11 @@ class $modify(AutotestPlay, PlayLayer) {
         if (pending) {
             pending = false;
             running = true;
+            if (dump) {
+                dumpObjects(this);
+                endTest("dump done");
+                return;
+            }
             if (profiling) {
                 profiler.start();
             }
