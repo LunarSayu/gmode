@@ -2,6 +2,7 @@
 #include "bot.hpp"
 #include "solver/classic.hpp"
 #include "solver/goals.hpp"
+#include "solver/platformer.hpp"
 #include "solver/polish.hpp"
 #include "solver/respawn.hpp"
 #include "solver/state.hpp"
@@ -95,14 +96,14 @@ namespace {
     void endRun(PlayLayer* layer) {
         bool success = s.finished && !s.died && hasAllCoins();
         if (s.phase == Phase::Search && !success) {
-            logStuck(layer);
+            layer->m_isPlatformer ? platformerRunEnded(layer) : logStuck(layer);
         }
         switch (s.phase) {
             case Phase::Search:
                 if (success) {
                     startPolish(layer);
                 } else {
-                    restart(layer);
+                    layer->m_isPlatformer ? platformerRestart(layer) : restart(layer);
                 }
                 break;
             case Phase::Polish:
@@ -140,8 +141,13 @@ namespace {
         return false;
     }
 
+    // Platformers have no percentage: the distance to the finish stands in for it.
+    int currentPercent(PlayLayer* layer) {
+        return layer->m_isPlatformer ? platformerPercent() : static_cast<int>(layer->getCurrentPercent());
+    }
+
     void report(PlayLayer* layer) {
-        int percent = static_cast<int>(layer->getCurrentPercent());
+        int percent = currentPercent(layer);
         if (s.phase == Phase::Polish) {
             bot::setStatus(fmt::format("Путь найден за {:.0f} с. Убираю лишние нажатия: {}/{}", s.searchSeconds, s.pair,
                 s.polished.size()));
@@ -173,7 +179,7 @@ solver::Progress solver::progress() {
         return {};
     }
     return {
-        .percent = static_cast<int>(PlayLayer::get()->getCurrentPercent()),
+        .percent = currentPercent(PlayLayer::get()),
         .best = s.best,
         .attempts = s.attempts,
         .coins = s.coins ? collectedCoins() : 0,
@@ -190,11 +196,6 @@ void solver::start(Options options) {
         bot::setStatus("Сначала зайди в уровень.");
         return;
     }
-    if (layer->m_isPlatformer) {
-        bot::setStatus("Платформеры бот пока не проходит.");
-        lastOutcome = Outcome::GaveUp;
-        return;
-    }
     bot::stop();
     if (auto* pause = CCScene::get()->getChildByType<PauseLayer>(0)) {
         pause->onResume(nullptr);
@@ -206,7 +207,8 @@ void solver::start(Options options) {
         .options = options,
         .coins = options.coins && required > 0,
         .requiredCoins = required,
-        .portals = options.portals,
+        // Gates assume the level is passed left to right.
+        .portals = options.portals && !layer->m_isPlatformer,
         .musicVolume = engine->m_musicVolume,
         .sfxVolume = engine->m_sfxVolume,
         .started = Clock::now(),
@@ -216,6 +218,9 @@ void solver::start(Options options) {
     s.coins = s.coins && s.requiredCoins > 0;
     if (s.portals) {
         findGates(layer);
+    }
+    if (layer->m_isPlatformer) {
+        startPlatformer(layer);
     }
     log::info("solver started on {} ({}): coins {} ({} of {} coin objects), {} portal gates",
         std::string(layer->m_level->m_levelName), layer->m_level->m_levelID.value(), s.coins, s.requiredCoins,
@@ -278,14 +283,17 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
         s.limitUsed += dt;
         auto deadline = Clock::now() + FRAME_BUDGET;
         while (s.active && Clock::now() < deadline) {
-            bool running = s.phase == Phase::Search ? atBoundary(layer)
+            bool running = s.phase == Phase::Search
+                    ? (layer->m_isPlatformer ? platformerBoundary(layer) : atBoundary(layer))
                 : s.phase == Phase::Polish ? polishBoundary(layer) : true;
             if (!running) {
                 continue;
             }
             GJBaseGameLayer::update(TICK);
             ++s.ticks;
-            if (s.coins) {
+            if (layer->m_isPlatformer) {
+                platformerTouch(layer);
+            } else if (s.coins) {
                 checkCoins(layer);
             }
             if (s.portals) {
@@ -341,6 +349,22 @@ class $modify(SolverPlayLayer, PlayLayer) {
             return;
         }
         PlayLayer::levelComplete();
+    }
+
+    void activatePlatformerEndTrigger(EndTriggerGameObject* object, std::vector<int> const& remapKeys) {
+        if (s.active) {
+            s.finished = true;
+            return;
+        }
+        PlayLayer::activatePlatformerEndTrigger(object, remapKeys);
+    }
+
+    void playPlatformerEndAnimationToPos(CCPoint position, bool instant) {
+        if (s.active) {
+            s.finished = true;
+            return;
+        }
+        PlayLayer::playPlatformerEndAnimationToPos(position, instant);
     }
 
     // Practice auto-checkpoints would end up in the array and be respawned at.

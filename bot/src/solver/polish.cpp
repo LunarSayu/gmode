@@ -1,5 +1,6 @@
 #include "polish.hpp"
 #include "goals.hpp"
+#include "platformer.hpp"
 #include "respawn.hpp"
 
 using namespace geode::prelude;
@@ -46,7 +47,8 @@ namespace solver::detail {
         }
 
         bool converged(PlayLayer* layer, Cell const& cell) {
-            return s.held == cell.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
+            auto walks = layer->m_player1->m_platformerXVelocity == cell.player1.m_platformerXVelocity;
+            return walks && s.held == cell.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
                 (!layer->m_gameState.m_isDualMode || practice_fix::sameMotion(layer->m_player2, cell.player2)) &&
                 sameCoins(cell.coins) && itemScore(layer) == cell.items && s.nextGate == cell.nextGate;
         }
@@ -59,7 +61,7 @@ namespace solver::detail {
         if (anchor == s.anchors.rend()) {
             restartFromStart(layer);
         } else {
-            respawnAt(layer, *anchor->cell);
+            returnTo(layer, *anchor->cell);
             from = anchor->frame;
         }
         s.replay = std::move(inputs);
@@ -119,7 +121,10 @@ namespace solver::detail {
         for (int n : chain()) {
             auto const& node = s.nodes[n];
             s.found.insert(s.found.end(), node.inputs.begin(), node.inputs.end());
-            s.anchors.push_back({node.frame, &s.cells.at(node.cell)});
+            // A platformer cell reached again by a shorter way no longer holds this node's state.
+            if (auto const& cell = s.cells.at(node.cell); cell.node == n) {
+                s.anchors.push_back({node.frame, &cell});
+            }
         }
         s.found.insert(s.found.end(), s.inputs.begin(), s.inputs.end());
         s.polished = s.found;
