@@ -48,7 +48,7 @@ namespace solver::detail {
         bool converged(PlayLayer* layer, Cell const& cell) {
             return s.held == cell.held && practice_fix::sameMotion(layer->m_player1, cell.player1) &&
                 (!layer->m_gameState.m_isDualMode || practice_fix::sameMotion(layer->m_player2, cell.player2)) &&
-                sameCoins(cell.coins) && s.nextGate == cell.nextGate;
+                sameCoins(cell.coins) && itemScore(layer) == cell.items && s.nextGate == cell.nextGate;
         }
     }
 

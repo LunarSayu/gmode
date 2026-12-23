@@ -26,6 +26,8 @@ namespace solver::detail {
         constexpr size_t FORGET_STEP = 250;
         // With coins on, each collected coin makes a cell this many times more likely to be picked.
         constexpr double COIN_BONUS = 10;
+        // Likewise for each step of the item counters the coins need.
+        constexpr double ITEM_BONUS = 3;
 
         int kindOf(PlayLayer* layer, PlayerObject* p) {
             int kind = layer->m_gameState.m_isDualMode;
@@ -49,6 +51,7 @@ namespace solver::detail {
                 // needs the rising one, and the cell keeps whichever came first.
                 mix(key, (p->m_yVelocity > RISING) - (p->m_yVelocity < -RISING));
             }
+            mixGoals(key, layer);
             return key;
         }
 
@@ -67,7 +70,8 @@ namespace solver::detail {
                     front = kindFront;
                 }
                 double behind = static_cast<double>(front - s.nodes[cell.node].decision);
-                double weight = std::exp(-behind / PICK_FALLOFF) * std::pow(COIN_BONUS, cell.coinCount()) / (1 + cell.visits);
+                double weight = std::exp(-behind / PICK_FALLOFF) * std::pow(COIN_BONUS, cell.coinCount()) *
+                    std::pow(ITEM_BONUS, cell.items) / (1 + cell.visits);
                 options.push_back(&cell);
                 weights.push_back(s.coins ? weight * coinPull(cell) : weight);
             }
@@ -109,9 +113,11 @@ namespace solver::detail {
             int kind = kindOf(layer, layer->m_player1);
             auto& kindFront = s.kindFurthest[kind * (MAX_COINS + 1) + coins];
             kindFront = std::max(kindFront, k);
-            s.cells.emplace(key, Cell{s.parent, checkpoint, GameToolbox::getfast_srand(),
+            auto& cell = s.cells.emplace(key, Cell{s.parent, checkpoint, GameToolbox::getfast_srand(),
                 practice_fix::capture(layer->m_player1), practice_fix::capture(layer->m_player2), s.pickedCoins, kind,
-                s.held, s.nextGate, layer->m_player1->m_position});
+                s.held, s.nextGate, layer->m_player1->m_position}).first->second;
+            cell.items = itemScore(layer);
+            cell.heading = heading(layer->m_player1);
             if (k >= s.forgottenAt + FORGET_STEP) {
                 s.forgottenAt = k;
                 forgetOldCells();
@@ -147,6 +153,14 @@ namespace solver::detail {
         }
         if (std::bernoulli_distribution(s.want & buttons::JUMP ? s.releaseChance : s.pressChance)(s.random)) {
             s.want ^= buttons::JUMP;
+        }
+        // Two-player levels give each half of the dual its own button.
+        if (layer->m_levelSettings->m_twoPlayerMode) {
+            if (!layer->m_gameState.m_isDualMode) {
+                s.want &= ~buttons::JUMP2;
+            } else if (std::bernoulli_distribution(s.want & buttons::JUMP2 ? s.releaseChance : s.pressChance)(s.random)) {
+                s.want ^= buttons::JUMP2;
+            }
         }
         return true;
     }

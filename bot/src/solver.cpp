@@ -128,11 +128,11 @@ namespace {
 
     // Settles for fewer coins with a fresh time limit, or gives up. Returns false if the search is over.
     bool checkTimeLimit(PlayLayer* layer) {
-        if (s.phase != Phase::Search || s.options.timeLimit <= 0 || secondsSince(s.limitFrom) < s.options.timeLimit) {
+        if (s.phase != Phase::Search || s.options.timeLimit <= 0 || s.limitUsed < s.options.timeLimit) {
             return true;
         }
         if (relaxGoals()) {
-            s.limitFrom = Clock::now();
+            s.limitUsed = 0;
             return true;
         }
         cleanUp(layer, Outcome::GaveUp);
@@ -179,6 +179,8 @@ solver::Progress solver::progress() {
         .coins = s.coins ? collectedCoins() : 0,
         .requiredCoins = s.coins ? s.requiredCoins : 0,
         .seconds = secondsSince(s.started),
+        .items = s.coins ? itemScore(PlayLayer::get()) : 0,
+        .requiredItems = s.coins ? s.requiredItems : 0,
     };
 }
 
@@ -208,7 +210,6 @@ void solver::start(Options options) {
         .musicVolume = engine->m_musicVolume,
         .sfxVolume = engine->m_sfxVolume,
         .started = Clock::now(),
-        .limitFrom = Clock::now(),
     };
     findCoins(layer);
     s.requiredCoins = std::min(s.requiredCoins, static_cast<int>(s.coinObjects.size()));
@@ -274,6 +275,7 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
             return;
         }
         auto* layer = PlayLayer::get();
+        s.limitUsed += dt;
         auto deadline = Clock::now() + FRAME_BUDGET;
         while (s.active && Clock::now() < deadline) {
             bool running = s.phase == Phase::Search ? atBoundary(layer)
