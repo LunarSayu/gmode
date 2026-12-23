@@ -35,6 +35,9 @@ namespace platformer {
     inline constexpr float NEAR_X = 150;
     inline constexpr float NEAR_Y = 120;
     inline constexpr float MOVE_STEP = 15;
+    // Things that move for ever would make every visit of a place a new one: it keeps at most this many
+    // cells, which is enough for the steps of a door.
+    inline constexpr int STATES_PER_PLACE = 8;
     // A run that waits starts in a cell where the player stands and something is still to happen in the
     // level; one that only stands is picked this much less often, in case the level gives no such sign.
     inline constexpr double NO_SIGN_WAIT = 0.02;
@@ -167,14 +170,21 @@ namespace platformer {
     // Bookkeeping of the reached cells. The caller keeps what is needed to return to them.
     class Archive {
     public:
-        // A cell worth storing: not seen yet, or reached in clearly fewer decisions than before.
-        bool wants(uint64_t key, size_t cost) const {
+        // A cell worth storing: reached in clearly fewer decisions than before, or not seen yet and at a
+        // place that has room. The place is the cell whatever the state of the level around it.
+        bool wants(uint64_t key, uint64_t place, size_t cost) const {
             auto it = m_cells.find(key);
-            return it == m_cells.end() || cost + std::max<size_t>(120, it->second.cost / 5) < it->second.cost;
+            if (it != m_cells.end()) {
+                return cost + std::max<size_t>(120, it->second.cost / 5) < it->second.cost;
+            }
+            auto states = m_places.find(place);
+            return states == m_places.end() || states->second < STATES_PER_PLACE;
         }
 
         // `distance` is to the finish. Replacing a cell keeps its place and its visits.
-        void put(uint64_t key, uint64_t sector, size_t cost, float distance, int stage, Waiting waiting = {}) {
+        // True if the place is new.
+        bool put(uint64_t key, uint64_t place, uint64_t sector, size_t cost, float distance, int stage,
+            Waiting waiting = {}) {
             auto [cell, added] = m_cells.try_emplace(key, Cell{sector, cost});
             cell->second.cost = cost;
             cell->second.waiting = waiting;
@@ -183,8 +193,10 @@ namespace platformer {
             if (newSector) {
                 m_order.push_back(cell->second.sector);
             }
+            bool newPlace = false;
             if (added) {
                 home.cells.push_back(key);
+                newPlace = ++m_places[place] == 1;
             }
             if (added || !cell->second.live) {
                 cell->second.live = true;
@@ -194,6 +206,7 @@ namespace platformer {
             home.distance = std::min(home.distance, distance);
             m_closest = std::min(m_closest, distance);
             m_stage = std::max(m_stage, stage);
+            return newPlace;
         }
 
         // A live cell to explore from, counted as visited. A run that is to wait there only takes cells
@@ -279,6 +292,7 @@ namespace platformer {
         size_t size() const { return m_cells.size(); }
         size_t live() const { return m_live; }
         size_t sectors() const { return m_sectors.size(); }
+        size_t places() const { return m_places.size(); }
         // The smallest distance to the finish and the most level checkpoints of any cell.
         float closest() const { return m_closest; }
         int stage() const { return m_stage; }
@@ -323,6 +337,8 @@ namespace platformer {
 
         std::unordered_map<uint64_t, Cell> m_cells;
         std::unordered_map<uint64_t, Sector> m_sectors;
+        // Cells per place.
+        std::unordered_map<uint64_t, int> m_places;
         // Sector keys in the order found, so a seeded search repeats.
         std::vector<uint64_t> m_order;
         size_t m_live = 0;
