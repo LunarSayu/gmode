@@ -245,3 +245,40 @@ TEST(platformer_archive_prefers_operated_ways_when_stuck) {
     }
     CHECK(plain < 30);
 }
+
+TEST(platformer_moves_jump_from_taps_to_full_holds) {
+    std::mt19937_64 random{1};
+    platformer::Moves moves;
+    buttons::Mask held = 0;
+    int length = 0;
+    int taps = 0;
+    int full = 0;
+    for (int i = 0; i < 20000; ++i) {
+        held = moves.next(held, random);
+        CHECK((held & (buttons::LEFT | buttons::RIGHT)) != (buttons::LEFT | buttons::RIGHT));
+        if (held & buttons::JUMP) {
+            ++length;
+        } else if (length > 0) {
+            taps += length <= 4;
+            full += length >= 40;
+            length = 0;
+        }
+    }
+    CHECK(taps > 10);
+    CHECK(full > 50);
+}
+
+TEST(platformer_archive_prefers_the_edge) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    // Three squares in a row and one above the middle: the middle one is surrounded.
+    std::pair<int, int> squares[]{{0, 0}, {1, 0}, {2, 0}, {1, 1}};
+    for (uint64_t i = 0; i < 4; ++i) {
+        archive.put(i, i, i, 10, 100, 0, {.standing = true}, 0, squares[i]);
+    }
+    int middle = 0;
+    for (int i = 0; i < 400; ++i) {
+        middle += archive.pick(random) == 1;
+    }
+    CHECK(middle < 80);
+}
