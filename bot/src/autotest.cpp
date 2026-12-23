@@ -86,13 +86,41 @@ namespace {
         }
     }
 
-    // "queue 5" plays five auto levels, "queue resume" goes on with the saved queue.
-    void waitForQueue() {
-        if (level_queue::state().running()) {
-            Loader::get()->queueInMainThread(waitForQueue);
-        } else {
-            endTest("queue ended");
+    // "queue 4 solve insane limit90" lets the bot find the way through levels of that difficulty.
+    queue::Settings queueSettings(std::string const& text) {
+        queue::Settings settings{.goal = numberAfter(text, "queue")};
+        if (text.find("solve") == std::string::npos) {
+            return settings;
         }
+        settings.filter = {.mode = queue::Mode::Solve, .length = queue::Length::Medium};
+        settings.timeLimit = numberAfter(text, "limit");
+        settings.coins = text.find("coins") != std::string::npos;
+        constexpr std::array NAMES{"easy", "normal", "hard ", "harder", "insane", "demon"};
+        for (size_t i = 0; i < NAMES.size(); ++i) {
+            if (text.find(NAMES[i]) != std::string::npos) {
+                settings.filter.difficulty = static_cast<queue::Difficulty>(i + 1);
+            }
+        }
+        if (text.find("platformer") != std::string::npos) {
+            settings.filter.length = queue::Length::Platformer;
+        }
+        return settings;
+    }
+
+    // "queue 5" plays five auto levels, "queue resume" goes on with the saved queue.
+    // `attempts` levels are enough, beaten or not.
+    void waitForQueue(size_t attempts) {
+        auto const& queue = level_queue::state();
+        bool stopped = ++frames % 60 == 0 && asp::fs::exists(stopFile());
+        if (queue.running() && queue.save().recent.size() < attempts && !stopped) {
+            Loader::get()->queueInMainThread([attempts] { waitForQueue(attempts); });
+            return;
+        }
+        level_queue::stop();
+        for (auto const& entry : queue.save().recent) {
+            log::info("autotest: {} {} '{}' {}", entry.completed ? "BEATEN" : "FAILED", entry.id, entry.name, entry.note);
+        }
+        endTest("queue ended");
     }
 
     void probeSearch(size_t index);
@@ -171,11 +199,11 @@ class $modify(AutotestMenu, MenuLayer) {
                 return true;
             }
             bool resume = text.unwrap().find("resume") != std::string::npos;
-            int goal = numberAfter(text.unwrap(), "queue");
-            Loader::get()->queueInMainThread([resume, goal] {
+            auto settings = queueSettings(text.unwrap());
+            Loader::get()->queueInMainThread([resume, settings] {
                 log::info("autotest: queue starts, completed online levels {}", level_queue::completedInGame());
-                resume ? level_queue::resume(level_queue::state().save().settings) : level_queue::start({.goal = goal});
-                waitForQueue();
+                resume ? level_queue::resume(level_queue::state().save().settings) : level_queue::start(settings);
+                waitForQueue(settings.filter.mode == queue::Mode::Solve ? settings.goal : SIZE_MAX);
             });
             return true;
         }
