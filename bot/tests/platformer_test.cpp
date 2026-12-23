@@ -179,7 +179,7 @@ TEST(platformer_archive_limits_the_states_of_a_place) {
     Archive archive;
     for (uint64_t state = 0; state < platformer::STATES_PER_PLACE; ++state) {
         CHECK(archive.wants(state, 7, 100));
-        CHECK(archive.put(state, 7, 1, 100, 500, 0) == (state == 0));
+        archive.put(state, 7, 1, 100, 500, 0);
     }
     CHECK(!archive.wants(99, 7, 100));
     CHECK(archive.wants(99, 8, 100));
@@ -195,4 +195,26 @@ TEST(platformer_distance_shows_its_way) {
     CHECK(way.front().distance == field.at(15, 15));
     CHECK(way.back().distance == 0);
     CHECK(std::ranges::any_of(way, [](auto const& point) { return point.y > 120; }));
+}
+
+TEST(platformer_spot_ignores_how_the_player_moves) {
+    Motion standing{.x = 105, .y = 45};
+    Motion running{.x = 110, .y = 45, .xVelocity = 5, .yVelocity = 3};
+    CHECK(platformer::spotKey(standing, {}) == platformer::spotKey(running, {}));
+    CHECK(platformer::spotKey(standing, {}) != platformer::spotKey({.x = 145, .y = 45}, {}));
+}
+
+TEST(platformer_distance_stays_out_from_under_the_floor) {
+    DistanceField field(300, 300);
+    field.block({0, 120, 270, 150});
+    field.block({150, 150, 180, 300});
+    field.solve({{15, 165, 45, 195}});
+    // Under the floor and back up past its end would be the way round the wall.
+    CHECK(field.at(285, 165) != DistanceField::UNREACHABLE);
+    field = DistanceField(300, 300);
+    field.block({0, 120, 299, 150});
+    field.block({150, 150, 180, 330});
+    field.sealBelowFloors();
+    field.solve({{15, 165, 45, 195}});
+    CHECK(field.at(285, 165) == DistanceField::UNREACHABLE);
 }

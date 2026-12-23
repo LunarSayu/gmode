@@ -18,6 +18,8 @@ namespace solver::detail {
         constexpr size_t CELL_GAP = 12;
         // Attempts without getting nearer to the finish before the search counts as stuck.
         constexpr int STUCK_PATIENCE = 400;
+        // The middle of a player standing on the game's ground is no higher than this.
+        constexpr float ON_GROUND = 120;
         // Levels open ways on timers: some runs stand still instead of exploring, far more often when stuck,
         // for as long as something is under way but no longer than 40 s of level time.
         constexpr double WAIT_CHANCE = 0.02;
@@ -41,6 +43,8 @@ namespace solver::detail {
             // the straight line stands in for it.
             std::vector<CCPoint> finish;
             platformer::DistanceField field;
+            // Spots some run has been to.
+            std::unordered_set<uint64_t> spots;
             bool useField = false;
             // Progress of the playback when the search reached the finish, and the attempt that last got nearer.
             unsigned finishFrame = 0;
@@ -157,6 +161,10 @@ namespace solver::detail {
                     }
                 }
             }
+            // A start on the game's ground means the level is played on it.
+            if (layer->m_player1->m_position.y > ON_GROUND) {
+                search.field.sealBelowFloors();
+            }
             search.field.solve(finishes);
         }
 
@@ -203,8 +211,7 @@ namespace solver::detail {
             return spawns > 0 || moves > 0;
         }
 
-        // True if the run got to a new place.
-        bool addCell(PlayLayer* layer, uint64_t key, uint64_t place, uint64_t sector, size_t k, int waited) {
+        void addCell(PlayLayer* layer, uint64_t key, uint64_t place, uint64_t sector, size_t k, int waited) {
             auto* checkpoint = layer->createCheckpoint();
             checkpoint->retain();
             s.nodes.push_back({s.parent, k, layer->m_gameState.m_currentProgress, key, std::move(s.inputs)});
@@ -244,7 +251,7 @@ namespace solver::detail {
                 search.advancedAt = s.attempts;
                 search.movedAtFront = 0;
             }
-            bool newPlace = search.archive.put(key, place, sector, k, distance, static_cast<int>(search.touched.size()),
+            search.archive.put(key, place, sector, k, distance, static_cast<int>(search.touched.size()),
                 {layer->m_player1->m_isOnGround, pending(layer), waited});
             s.best = std::max(s.best, platformerPercent());
             for (auto forgotten : search.archive.evict(MAX_CHECKPOINTS)) {
@@ -252,7 +259,6 @@ namespace solver::detail {
                 cell.checkpoint->release();
                 cell.checkpoint = nullptr;
             }
-            return newPlace;
         }
 
         // The way the field leads from the start, a point every 300 units and at each teleport.
@@ -277,9 +283,9 @@ namespace solver::detail {
             }
             search.reported = Clock::now();
             auto const& archive = search.archive;
-            log::info("platformer: {:.0f}s, {} attempts ({} idled), {} cells ({} live, {} shortened) at {} places, {} sectors",
+            log::info("platformer: {:.0f}s, {} attempts ({} idled), {} cells ({} live, {} shortened) at {} spots, {} sectors",
                 secondsSince(s.started), s.attempts, search.idled, archive.size(), archive.live(), search.shortened,
-                archive.places(), archive.sectors());
+                search.spots.size(), archive.sectors());
             log::info("platformer:   {} attempts since getting nearer; near that point solids have moved up to {:.0f}",
                 s.attempts - search.advancedAt, search.movedAtFront);
             log::info("platformer:   best {}%, {:.0f} from the finish at {:.0f},{:.0f}, highest y {:.0f}, level checkpoints {}/{}, coins {}",
@@ -379,12 +385,14 @@ namespace solver::detail {
             auto key = platformer::cellKey(std::span(players).first(count), s.held, progress, level);
             auto place = platformer::cellKey(std::span(players).first(count), s.held, progress);
             bool wanted = search.archive.wants(key, place, k);
-            bool newPlace = wanted && k >= s.base + CELL_GAP &&
+            if (wanted && k >= s.base + CELL_GAP) {
                 addCell(layer, key, place, platformer::sectorKey(players[0], progress), k, waited);
-            // Only places keep a run going: things that move for ever give old places new states without end.
-            if (newPlace) {
+            }
+            // Only new spots keep a run going: speeds, buttons and things that move for ever give old spots new
+            // cells without end.
+            if (search.spots.insert(platformer::spotKey(players[0], progress)).second) {
                 s.idle = 0;
-            } else if (!search.waiting && (!wanted || k >= s.base + CELL_GAP) && ++s.idle > IDLE_LIMIT) {
+            } else if (!search.waiting && ++s.idle > IDLE_LIMIT) {
                 ++search.idled;
                 platformerRestart(layer);
                 return false;
