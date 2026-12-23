@@ -1,0 +1,89 @@
+#include "../src/core/platformer_search.hpp"
+#include "test.hpp"
+
+#include <array>
+
+using platformer::Archive;
+using platformer::Motion;
+
+namespace {
+    uint64_t key(Motion const& motion, buttons::Mask held = 0, platformer::Progress progress = {}) {
+        std::array players{motion};
+        return platformer::cellKey(players, held, progress);
+    }
+}
+
+TEST(platformer_cell_key_separates_what_matters) {
+    Motion base{.x = 105, .y = 45};
+    CHECK(key(base) == key({.x = 110, .y = 50}));
+    CHECK(key(base) != key({.x = 125, .y = 45}));
+    CHECK(key(base) != key({.x = 105, .y = 65}));
+    CHECK(key(base) != key({.x = 105, .y = 45, .xVelocity = 5}));
+    CHECK(key(base) != key({.x = 105, .y = 45, .yVelocity = -5}));
+    CHECK(key(base) != key({.x = 105, .y = 45, .kind = 1}));
+    CHECK(key(base) != key(base, buttons::RIGHT));
+    CHECK(key(base) != key(base, 0, {.items = 1}));
+    CHECK(key(base) != key(base, 0, {.stage = 1}));
+}
+
+TEST(platformer_never_holds_both_directions) {
+    std::mt19937_64 random{1};
+    buttons::Mask held = 0;
+    int seen = 0;
+    for (int i = 0; i < 1000; ++i) {
+        held = platformer::nextHeld(held, {0.1, 0.1, 0.5}, random);
+        CHECK((held & (buttons::LEFT | buttons::RIGHT)) != (buttons::LEFT | buttons::RIGHT));
+        seen |= held;
+    }
+    CHECK(seen == (buttons::JUMP | buttons::LEFT | buttons::RIGHT));
+}
+
+TEST(platformer_archive_takes_clearly_shorter_paths) {
+    Archive archive;
+    CHECK(archive.wants(1, 1000));
+    archive.put(1, 10, 1000, 500, 0);
+    CHECK(!archive.wants(1, 1000));
+    CHECK(!archive.wants(1, 950));
+    CHECK(archive.wants(1, 800));
+    archive.put(1, 10, 800, 500, 0);
+    CHECK(archive.size() == 1);
+    CHECK(archive.live() == 1);
+}
+
+TEST(platformer_archive_prefers_unexplored_sectors) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    for (uint64_t i = 0; i < 50; ++i) {
+        archive.put(i, 1, 10, 100, 0);
+    }
+    archive.put(100, 2, 10, 100, 0);
+    int lonely = 0;
+    for (int i = 0; i < 100; ++i) {
+        lonely += archive.pick(random) == 100;
+    }
+    // One cell out of 51, but one sector out of two.
+    CHECK(lonely > 30);
+}
+
+TEST(platformer_archive_evicts_but_keeps_every_sector) {
+    Archive archive;
+    std::mt19937_64 random{1};
+    CHECK(!archive.pick(random));
+    for (uint64_t i = 0; i < 90; ++i) {
+        archive.put(i, 1, 10, 100, 0);
+    }
+    for (uint64_t i = 90; i < 101; ++i) {
+        archive.put(i, i, 10, 100, 0);
+    }
+    CHECK(archive.evict(101).empty());
+    auto forgotten = archive.evict(50);
+    CHECK(forgotten.size() == 101 - 40);
+    CHECK(archive.live() == 40);
+    for (auto key : forgotten) {
+        CHECK(key < 90);
+    }
+    for (int i = 0; i < 200; ++i) {
+        auto picked = archive.pick(random);
+        CHECK(picked && std::ranges::find(forgotten, *picked) == forgotten.end());
+    }
+}
