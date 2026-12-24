@@ -128,68 +128,43 @@ namespace solver::detail {
             }
         }
 
-    }
-
-    // Whether anything has moved, turned or scaled the object. Whatever does so leaves its mark in one of these fields,
-    // which lie next to each other: going through all objects costs as much as the memory it touches.
-    bool LeanLevel::isMoved(Object const& entry) {
-        auto const* object = entry.object;
-        return object->m_lastPosition.x != entry.start.x || object->m_lastPosition.y != entry.start.y ||
-            // The steps in which it was last moved, changed by an area effect, and turned or scaled.
-            object->m_unk4C4 != -1 || object->m_unk4C8 != -1 || object->m_unk4CC != -1;
-    }
-
-    bool LeanLevel::isTriggerChanged(Object const& entry) {
-        auto const* object = static_cast<EnhancedGameObject const*>(entry.object);
-        return isMoved(entry) || object->m_activated || object->m_activatedByPlayer1 || object->m_activatedByPlayer2 ||
-            object->m_poweredOn || object->m_state != 0 ||
-            // The step in which its position was last saved.
-            object->m_unk4C0 != -1;
-    }
-
-    // Everything that GameObject::resetObject puts back and a run depends on, but for toggled groups. An activated object
-    // is one on the screen; the reset takes it off when the screen is elsewhere.
-    bool LeanLevel::isPlainChanged(Object const& entry) {
-        auto const* object = entry.object;
-        return isMoved(entry) || object->m_isActivated || object->m_isDisabled || object->m_isDisabled2 ||
-            object->m_positionX != entry.start.x || object->m_positionY != entry.start.y ||
-            object->m_positionXOffset != 0 || object->m_positionYOffset != 0 ||
-            object->m_rotationXOffset != 0 || object->m_rotationYOffset != 0 ||
-            object->m_scaleXOffset != 0 || object->m_scaleYOffset != 0 ||
-            // The part of the offsets above that comes from area effects.
-            object->m_unk2A8 != 0 || object->m_unk2B0 != 0 || object->m_unk2BC != 0 || object->m_unk2C0 != 0 ||
-            object->m_scaleX != object->m_startScaleX || object->m_scaleY != object->m_startScaleY ||
-            object->m_fRotationX != object->m_startRotationX || object->m_fRotationY != object->m_startRotationY;
-    }
-
-    bool LeanLevel::isEnhancedChanged(Object const& entry) {
-        return isPlainChanged(entry) || isTriggerChanged(entry) ||
-            static_cast<EnhancedGameObject const*>(entry.object)->m_animateOnTrigger;
-    }
-
-    // Picks the cheapest check that is enough for an object.
-    LeanLevel::Object LeanLevel::watch(GameObject* object) {
-        Object entry{object, object->m_startPosition, isPlainChanged};
-        auto* enhanced = typeinfo_cast<EnhancedGameObject*>(object);
-        auto type = object->getType();
-        // These classes reset more than the two that are checked for.
-        if (typeinfo_cast<RingObject*>(object) || typeinfo_cast<AnimatedGameObject*>(object) ||
-            typeinfo_cast<SpecialAnimGameObject*>(object) || typeinfo_cast<ParticleGameObject*>(object) ||
-            typeinfo_cast<LabelGameObject*>(object) || typeinfo_cast<SequenceTriggerGameObject*>(object) ||
-            typeinfo_cast<CheckpointGameObject*>(object)) {
-            entry.isChanged = [](Object const&) { return true; };
-        } else if (object->m_isActivated || object->m_isDecoration2) {
-            // On the screen before the search, or moved without leaving a mark.
-            entry.isChanged = enhanced ? isEnhancedChanged : isPlainChanged;
-        } else if (enhanced) {
-            bool trigger = type == GameObjectType::Modifier || type == GameObjectType::EnterEffectObject;
-            entry.isChanged = trigger && !enhanced->m_animateOnTrigger ? isTriggerChanged : isEnhancedChanged;
-        } else if (type == GameObjectType::Solid || type == GameObjectType::Hazard || type == GameObjectType::Slope ||
-            type == GameObjectType::Decoration) {
-            // Others can be used up by the player.
-            entry.isChanged = isMoved;
+        // Whether resetting a plain object would change anything a run depends on. It also puts back what only drawing
+        // uses. An activated object is one on the screen; the reset takes it off when the screen is elsewhere.
+        // Toggled groups are not looked at here.
+        bool plainChanged(GameObject const* object) {
+            return object->m_isActivated || object->m_isDisabled || object->m_isDisabled2 ||
+                object->m_positionX != object->m_startPosition.x || object->m_positionY != object->m_startPosition.y ||
+                object->m_lastPosition.x != object->m_startPosition.x || object->m_lastPosition.y != object->m_startPosition.y ||
+                object->m_positionXOffset != 0 || object->m_positionYOffset != 0 ||
+                object->m_rotationXOffset != 0 || object->m_rotationYOffset != 0 ||
+                object->m_scaleXOffset != 0 || object->m_scaleYOffset != 0 ||
+                // The part of the offsets above that comes from area effects.
+                object->m_unk2A8 != 0 || object->m_unk2B0 != 0 || object->m_unk2BC != 0 || object->m_unk2C0 != 0 ||
+                // The steps in which it was last moved, changed by an area effect, and turned or scaled.
+                object->m_unk4C4 != -1 || object->m_unk4C8 != -1 || object->m_unk4CC != -1 ||
+                object->m_scaleX != object->m_startScaleX || object->m_scaleY != object->m_startScaleY ||
+                object->m_fRotationX != object->m_startRotationX || object->m_fRotationY != object->m_startRotationY;
         }
-        return entry;
+
+        // The same for triggers and other objects that can be activated.
+        bool enhancedChanged(GameObject const* plain) {
+            auto const* object = static_cast<EnhancedGameObject const*>(plain);
+            return plainChanged(plain) || object->m_activated || object->m_activatedByPlayer1 ||
+                object->m_activatedByPlayer2 || object->m_poweredOn || object->m_state != 0 || object->m_animateOnTrigger ||
+                // The step in which its position was last saved.
+                object->m_unk4C0 != -1;
+        }
+
+        // Picks the check for an object. The classes that reset more than the two above are always reset.
+        bool (*changeCheck(GameObject* object))(GameObject const*) {
+            if (typeinfo_cast<RingObject*>(object) || typeinfo_cast<AnimatedGameObject*>(object) ||
+                typeinfo_cast<SpecialAnimGameObject*>(object) || typeinfo_cast<ParticleGameObject*>(object) ||
+                typeinfo_cast<LabelGameObject*>(object) || typeinfo_cast<SequenceTriggerGameObject*>(object) ||
+                typeinfo_cast<CheckpointGameObject*>(object)) {
+                return [](GameObject const*) { return true; };
+            }
+            return typeinfo_cast<EnhancedGameObject*>(object) ? enhancedChanged : plainChanged;
+        }
     }
 
     LeanLevel::LeanLevel(PlayLayer* layer) : m_layer(layer) {
@@ -204,7 +179,7 @@ namespace solver::detail {
         addCenters(layer, uses, needed);
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
             if (needed.contains(object)) {
-                m_objects.push_back(watch(object));
+                m_objects.push_back({object, changeCheck(object)});
             }
         }
         for (auto* groups : {&layer->m_groups, &layer->m_staticGroups, &layer->m_optimizedGroups}) {
@@ -250,19 +225,18 @@ namespace solver::detail {
         }
     }
 
-    void LeanLevel::respawn(CheckpointObject* checkpoint) {
+    void LeanLevel::respawn() {
         auto* changed = CCArray::create();
         // Resetting an object draws a new random variance for it, which area effects apply to its moves. The playback
         // does that only once, at the start.
         std::vector<short> variances;
-        for (auto const& entry : m_objects) {
-            auto* object = entry.object;
+        for (auto [object, isChanged] : m_objects) {
             // A checkpoint toggles thousands of objects that differ in nothing else, so this is put back right here.
             if (object->m_enabledGroupsCounter != 0) {
                 object->m_enabledGroupsCounter = 0;
                 object->m_isGroupDisabled = false;
             }
-            if (entry.isChanged(entry)) {
+            if (isChanged(object)) {
                 changed->addObject(object);
                 variances.push_back(object->m_varianceIndex);
             }
@@ -272,10 +246,6 @@ namespace solver::detail {
         m_layer->m_objects = all;
         for (size_t i = 0; auto* object : CCArrayExt<GameObject*>(changed)) {
             object->m_varianceIndex = variances[i++];
-        }
-        // The game does not mark what it turned or scaled as the checkpoint says. No step has this number.
-        for (auto const& state : checkpoint->m_vectorSavedObjectStateRef) {
-            state.m_gameObject->m_unk4C4 = -2;
         }
     }
 }
