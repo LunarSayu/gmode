@@ -76,7 +76,7 @@ namespace solver::detail {
             }
         }
 
-        void resetLevel(PlayLayer* layer) {
+        void resetLevel(PlayLayer* layer, bool everything) {
             if (!s.changingObjects) {
                 auto centers = centerGroups(layer);
                 s.changingObjects = CCArray::create();
@@ -86,18 +86,26 @@ namespace solver::detail {
                     }
                 }
                 log::info("solver: a respawn resets {} of {} objects", s.changingObjects->count(), layer->m_objects->count());
-                // The level may have been played before the search: once everything has to be put back.
+                // The level may have been played before the search.
+                everything = true;
+            }
+            // An object draws a random number when it is reset, and area effects vary its moves by it. So the
+            // numbers are drawn the way the playback draws them, and a partial reset keeps them.
+            if (everything || s.attempts % FULL_RESET_EVERY == 0) {
+                GameToolbox::fast_srand(macro::SEED);
                 layer->resetLevel();
                 return;
             }
-            // The check from the start runs under the conditions of the playback, which resets everything.
-            if (s.phase == Phase::Verify || s.attempts % FULL_RESET_EVERY == 0) {
-                layer->resetLevel();
-                return;
+            std::vector<short> variances;
+            for (auto* object : CCArrayExt<GameObject*>(s.changingObjects)) {
+                variances.push_back(object->m_varianceIndex);
             }
             auto* all = std::exchange(layer->m_objects, s.changingObjects.data());
             layer->resetLevel();
             layer->m_objects = all;
+            for (size_t i = 0; auto* object : CCArrayExt<GameObject*>(s.changingObjects)) {
+                object->m_varianceIndex = variances[i++];
+            }
         }
     }
 
@@ -114,8 +122,7 @@ namespace solver::detail {
 
     void restartFromStart(PlayLayer* layer) {
         setHeld(layer, 0);
-        GameToolbox::fast_srand(macro::SEED);
-        resetLevel(layer);
+        resetLevel(layer, true);
         beginExploration(-1, 0);
         s.pickedCoins.clear();
         s.nextGate = 0;
@@ -127,7 +134,7 @@ namespace solver::detail {
         // removeCheckpoint expect it in creation order and crash otherwise.
         auto* array = layer->m_checkpointArray;
         array->addObject(cell.checkpoint);
-        resetLevel(layer);
+        resetLevel(layer, false);
         array->removeObject(cell.checkpoint);
         GameToolbox::fast_srand(cell.rng);
         practice_fix::apply(layer->m_player1, cell.player1);
