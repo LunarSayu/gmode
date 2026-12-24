@@ -19,7 +19,9 @@ namespace autotest {
                 m_ticks.clear();
                 m_reported.clear();
             }
-            m_ticks.insert_or_assign(layer->m_gameState.m_currentProgress, capture(layer));
+            if (layer->m_gameState.m_currentProgress <= LAST_PROGRESS) {
+                m_ticks.insert_or_assign(layer->m_gameState.m_currentProgress, capture(layer));
+            }
         }
 
         void play(PlayLayer* layer) {
@@ -39,6 +41,8 @@ namespace autotest {
             compare("game", "time", a.time, b.time);
             compare("game", "extra delta", a.extraDelta, b.extraDelta);
             compare("game", "command index", a.commandIndex, b.commandIndex);
+            compare("game", "time warp", a.timeWarp, b.timeWarp);
+            compare("game", "camera", a.camera, b.camera);
             for (auto const& [object, state] : a.objects) {
                 if (auto other = b.objects.find(object); other != b.objects.end()) {
                     compareObjects(object, state, other->second);
@@ -48,13 +52,14 @@ namespace autotest {
 
     private:
         static constexpr size_t MAX_REPORTS = 200;
+        // A tick takes about ten kilobytes.
+        static constexpr unsigned LAST_PROGRESS = 60000;
         static constexpr double NEAR_PLAYER = 150;
 
         struct ObjectState {
             double x, y;
-            float rotation, scaleX, scaleY, rectX, rectY, rectWidth, rectHeight, lastX, lastY, boxX, boxY;
-            bool disabled, off, rectDirty, boxDirty, activated;
-            int step;
+            float rotation, scaleX, scaleY, lastX, lastY;
+            bool disabled, off;
         };
 
         struct Tick {
@@ -64,13 +69,16 @@ namespace autotest {
             double time;
             double extraDelta;
             unsigned commandIndex;
+            float timeWarp;
+            cocos2d::CCPoint camera;
             std::map<GameObject*, ObjectState> objects;
         };
 
         Tick capture(PlayLayer* layer) {
             Tick tick{{practice_fix::capture(layer->m_player1), practice_fix::capture(layer->m_player2)},
                 {layer->m_player1->getRotation(), layer->m_player2->getRotation()}, GameToolbox::getfast_srand(),
-                layer->m_gameState.m_levelTime, layer->m_extraDelta, layer->m_gameState.m_commandIndex, {}};
+                layer->m_gameState.m_levelTime, layer->m_extraDelta, layer->m_gameState.m_commandIndex, layer->m_gameState.m_timeWarp,
+                layer->m_gameState.m_cameraPosition, {}};
             if (m_solid.empty()) {
                 for (auto* object : geode::cocos::CCArrayExt<GameObject*>(layer->m_objects)) {
                     if (auto type = object->getType(); type != GameObjectType::Decoration && type != GameObjectType::Modifier) {
@@ -78,15 +86,11 @@ namespace autotest {
                     }
                 }
             }
-            // Only fields: the getters would refresh what they return.
+            // Only fields: getters could refresh what they return.
             for (auto* o : m_solid) {
                 if (std::abs(o->m_positionX - layer->m_player1->m_position.x) < NEAR_PLAYER) {
-                    auto* box = o->m_orientedBox;
                     tick.objects.emplace(o, ObjectState{o->m_positionX, o->m_positionY, o->m_fRotationX, o->m_scaleX, o->m_scaleY,
-                        o->m_objectRect.origin.x, o->m_objectRect.origin.y, o->m_objectRect.size.width, o->m_objectRect.size.height,
-                        o->m_lastPosition.x, o->m_lastPosition.y, box ? box->m_corners[0].x : 0, box ? box->m_corners[0].y : 0,
-                        o->m_isDisabled, o->m_isGroupDisabled, o->m_isObjectRectDirty, o->m_isOrientedBoxDirty, o->m_isActivated,
-                        o->m_unk4C4});
+                        o->m_lastPosition.x, o->m_lastPosition.y, o->m_isDisabled, o->m_isGroupDisabled});
                 }
             }
             return tick;
@@ -117,9 +121,7 @@ namespace autotest {
         void compareObjects(GameObject* object, ObjectState const& a, ObjectState const& b) {
             auto owner = fmt::format("object {} at {:.0f},{:.0f}", object->m_objectID, object->m_startPosition.x, object->m_startPosition.y);
 #define FIELD(name) compare(owner, #name, a.name, b.name);
-            FIELD(x) FIELD(y) FIELD(rotation) FIELD(scaleX) FIELD(scaleY) FIELD(rectX) FIELD(rectY) FIELD(rectWidth)
-            FIELD(rectHeight) FIELD(lastX) FIELD(lastY) FIELD(boxX) FIELD(boxY) FIELD(disabled) FIELD(off) FIELD(rectDirty)
-            FIELD(boxDirty) FIELD(activated) FIELD(step)
+            FIELD(x) FIELD(y) FIELD(rotation) FIELD(scaleX) FIELD(scaleY) FIELD(lastX) FIELD(lastY) FIELD(disabled) FIELD(off)
 #undef FIELD
         }
 

@@ -188,8 +188,8 @@ class $modify(BotPlayLayer, PlayLayer) {
             s.mode = Mode::Idle;
             s.status = m_isPlatformer ? std::string("Макрос разбился.")
                 : fmt::format("Макрос разбился на {}%.", static_cast<int>(getCurrentPercent()));
-            log::info("playback died at {}%, x {:.0f} y {:.0f}, progress {}", getCurrentPercent(),
-                player->m_position.x, player->m_position.y, m_gameState.m_currentProgress);
+            log::info("playback died at {}%, x {:.0f} y {:.0f}, progress {}, by object {}", getCurrentPercent(),
+                player->m_position.x, player->m_position.y, m_gameState.m_currentProgress, object ? object->m_objectID : 0);
         }
     }
 

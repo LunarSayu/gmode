@@ -321,6 +321,16 @@ void solver::start(Options options) {
     bot::setStatus("Ищу путь…");
 }
 
+void solver::recheck(std::vector<macro::Input> inputs) {
+    start({.fromSaved = false});
+    if (!s.active) {
+        return;
+    }
+    s.phase = Phase::Check;
+    s.found = s.polished = std::move(inputs);
+    replayFrom(PlayLayer::get(), s.polished, 0);
+}
+
 void solver::stop() {
     if (auto* layer = PlayLayer::get(); s.active && layer) {
         cleanUp(layer, Outcome::Stopped);

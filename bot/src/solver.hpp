@@ -1,5 +1,9 @@
 #pragma once
 
+#include "core/input.hpp"
+
+#include <vector>
+
 // Finds inputs that beat the current level by itself, exploring from practice checkpoints.
 // The result is saved as a macro and played back from the start.
 namespace solver {
@@ -35,6 +39,8 @@ namespace solver {
     Outcome outcome();
     Progress progress();
     void start(Options options);
+    // Checks these inputs as if a search had just found them, and plays them back.
+    void recheck(std::vector<macro::Input> inputs);
     // Keeps what was found: resume() goes on from it while the player stays in the level.
     void stop();
     bool canResume();

@@ -4,6 +4,7 @@
 #include "bot.hpp"
 #include "level_queue.hpp"
 #include "level_search.hpp"
+#include "macro.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
@@ -19,6 +20,7 @@ using namespace geode::prelude;
 namespace {
     bool pending = false;
     bool playOnly = false;
+    bool recheck = false;
     bool searchOnly = false;
     bool probe = false;
     bool dump = false;
@@ -148,6 +150,16 @@ namespace {
         float m_sinceCheck = 0;
         float m_waited = 0;
     };
+
+    // Checks the saved macro of the level again and plays it.
+    void recheckMacro() {
+        auto saved = macro::load(PlayLayer::get()->m_level);
+        if (!saved) {
+            endTest("no macro");
+            return;
+        }
+        solver::recheck(std::move(saved).unwrap().inputs);
+    }
 
     void openLevel(int id) {
         auto* manager = GameLevelManager::sharedState();
@@ -296,6 +308,7 @@ class $modify(AutotestMenu, MenuLayer) {
         options.coins = text.unwrap().find("coins") != std::string::npos;
         options.portals = text.unwrap().find("skip") == std::string::npos;
         playOnly = text.unwrap().find("play") != std::string::npos;
+        recheck = text.unwrap().find("recheck") != std::string::npos;
         options.timeLimit = numberAfter(text.unwrap(), "limit");
         // Without "resume" a test searches from nothing, so that runs can be compared.
         options.fromSaved = text.unwrap().find("resume") != std::string::npos;
@@ -436,7 +449,7 @@ class $modify(AutotestPlay, PlayLayer) {
                 profiler.start();
             }
             if (!probe) {
-                Loader::get()->queueInMainThread([] { playOnly ? bot::play() : solver::start(options); });
+                Loader::get()->queueInMainThread([] { recheck ? recheckMacro() : playOnly ? bot::play() : solver::start(options); });
             }
         }
     }
