@@ -37,6 +37,12 @@ namespace {
     bool tracing = false;
     autotest::Trace trace;
 
+    // "leftovers12000 limit60" plays the saved macro up to that progress, searches for a minute and plays it again, to find
+    // what a search leaves behind in the level.
+    unsigned leftoversUntil = 0;
+    enum class Leftovers { Before, Search, After } leftovers = Leftovers::Before;
+    std::chrono::steady_clock::time_point playbackStart;
+
     uint64_t wayTicks = 0;
     uint64_t waySum = 0;
     solver::Options options;
@@ -253,6 +259,31 @@ namespace {
         return count;
     }
 
+    void leftoversTick(PlayLayer* layer) {
+        if (bot::mode() != bot::Mode::Playing) {
+            return;
+        }
+        unsigned progress = layer->m_gameState.m_currentProgress;
+        if (progress <= 2) {
+            playbackStart = std::chrono::steady_clock::now();
+        }
+        leftovers == Leftovers::Before ? trace.check(layer) : trace.play(layer);
+        if (progress < leftoversUntil) {
+            return;
+        }
+        log::info("autotest: played up to progress {} in {:.1f} s", progress,
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - playbackStart).count());
+        if (leftovers == Leftovers::After) {
+            endTest("the macro held after the search");
+            return;
+        }
+        leftovers = Leftovers::Search;
+        Loader::get()->queueInMainThread([] {
+            bot::stop();
+            solver::start(options);
+        });
+    }
+
     int countCoins(GJBaseGameLayer* layer) {
         int count = 0;
         for (auto [id, object] : CCDictionaryExt<int, GameObject*>(layer->m_collectedItems)) {
@@ -317,6 +348,7 @@ class $modify(AutotestMenu, MenuLayer) {
         dump = text.unwrap().find("dump") != std::string::npos;
         profiling = text.unwrap().find("profile") != std::string::npos;
         tracing = text.unwrap().find("trace") != std::string::npos;
+        leftoversUntil = numberAfter(text.unwrap(), "leftovers");
         searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
@@ -348,7 +380,9 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
         ++probeTicks;
-        if (tracing && running) {
+        if (leftoversUntil && running) {
+            leftoversTick(PlayLayer::get());
+        } else if (tracing && running) {
             if (solver::verifying()) {
                 trace.check(PlayLayer::get());
             } else if (bot::mode() == bot::Mode::Playing) {
@@ -372,7 +406,15 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         if (running) {
             pauseAndResume();
         }
-        if (running && !resumeAt && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
+        if (running && leftovers == Leftovers::Search && !solver::active()) {
+            if (solver::outcome() == solver::Outcome::GaveUp) {
+                leftovers = Leftovers::After;
+                Loader::get()->queueInMainThread([] { bot::play(); });
+            }
+            wasPlaying = false;
+            return;
+        }
+        if (running && !resumeAt && leftovers != Leftovers::After && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
         }
         // The playback stops only by dying: levelComplete ends the test itself.
@@ -449,7 +491,7 @@ class $modify(AutotestPlay, PlayLayer) {
                 profiler.start();
             }
             if (!probe) {
-                Loader::get()->queueInMainThread([] { recheck ? recheckMacro() : playOnly ? bot::play() : solver::start(options); });
+                Loader::get()->queueInMainThread([] { recheck ? recheckMacro() : playOnly || leftoversUntil ? bot::play() : solver::start(options); });
             }
         }
     }
