@@ -66,7 +66,7 @@ namespace solver::detail {
         // removeCheckpoint expect it in creation order and crash otherwise.
         auto* array = layer->m_checkpointArray;
         array->addObject(cell.checkpoint);
-        s.lean->respawn();
+        s.lean->respawn(cell.checkpoint);
         array->removeObject(cell.checkpoint);
         GameToolbox::fast_srand(cell.rng);
         practice_fix::apply(layer->m_player1, cell.player1);

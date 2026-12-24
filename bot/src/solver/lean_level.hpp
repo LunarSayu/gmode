@@ -17,14 +17,15 @@ namespace solver::detail {
         LeanLevel(LeanLevel const&) = delete;
         LeanLevel& operator=(LeanLevel const&) = delete;
 
-        // PlayLayer::resetLevel for a respawn at a checkpoint.
-        void respawn();
+        // PlayLayer::resetLevel for a respawn at that checkpoint.
+        void respawn(CheckpointObject* checkpoint);
 
     private:
-        // An object that runs change or depend on, and whether it is not as a reset would leave it.
+        // An object that runs change or depend on, where it starts, and whether it is not as a reset would leave it.
         struct Object {
             GameObject* object;
-            bool (*isChanged)(GameObject const*);
+            cocos2d::CCPoint start;
+            bool (*isChanged)(Object const&);
         };
 
         struct Group {
@@ -32,6 +33,12 @@ namespace solver::detail {
             // Holds the full content.
             geode::Ref<cocos2d::CCArray> full;
         };
+
+        static bool isMoved(Object const& entry);
+        static bool isTriggerChanged(Object const& entry);
+        static bool isPlainChanged(Object const& entry);
+        static bool isEnhancedChanged(Object const& entry);
+        static Object watch(GameObject* object);
 
         void strip(cocos2d::CCArray* group, std::unordered_set<GameObject*> const& needed);
 
