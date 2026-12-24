@@ -6,6 +6,7 @@
 #include "../macro.hpp"
 #include "../practice_fix.hpp"
 #include "../solver.hpp"
+#include "lean_level.hpp"
 
 #include <Geode/Geode.hpp>
 
@@ -13,6 +14,7 @@
 #include <array>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -106,8 +108,8 @@ namespace solver::detail {
         std::vector<Column> columns;
         std::vector<Node> nodes;
         std::unordered_map<uint64_t, Cell> cells;
-        // The objects a respawn has to reset; built on the first one.
-        geode::Ref<cocos2d::CCArray> changingObjects;
+        // Made by the first reset. Gone while the level has to be complete: in the check from the start and when stopped.
+        std::unique_ptr<LeanLevel> lean;
         // Furthest decision reached with each number of coins, and the attempt that last moved one.
         std::array<size_t, MAX_COINS + 1> furthest{};
         int advancedAt = 0;

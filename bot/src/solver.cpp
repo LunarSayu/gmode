@@ -66,8 +66,8 @@ namespace {
         } else {
             saveWay(layer);
             s.stoppedReplaying = replayingSaved(layer);
-            // The player may play on: the first respawn after resuming has to reset every object again.
-            s.changingObjects = nullptr;
+            // The player may play on.
+            s.lean = nullptr;
             s.stoppedAt = Clock::now();
         }
         layer->removeAllCheckpoints();

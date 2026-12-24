@@ -1,8 +1,5 @@
 #include "respawn.hpp"
 
-#include <span>
-#include <unordered_set>
-
 using namespace geode::prelude;
 
 namespace solver::detail {
@@ -28,83 +25,16 @@ namespace solver::detail {
             ++s.attempts;
         }
 
-        // GD resets every object of the level on a respawn, which takes milliseconds on big levels. Plain blocks and
-        // hazards outside of any group never change during a run. Decoration does, but the search does not draw it
-        // and nothing collides with it, so it can wait, unless triggers take their center or destination from it.
-        // Now and then everything is reset, or moves replayed from checkpoints would carry it further and further away.
-        constexpr int FULL_RESET_EVERY = 25;
-
-        // The groups that triggers move other groups around or towards, and that teleports lead to.
-        std::unordered_set<int> centerGroups(PlayLayer* layer) {
-            std::unordered_set<int> groups;
-            for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
-                auto* effect = typeinfo_cast<EffectGameObject*>(object);
-                if (!effect) {
-                    continue;
-                }
-                groups.insert({effect->m_centerGroupID, effect->m_targetModCenterID, effect->m_rotationTargetID});
-                // Area effects build on where they left an object, so what they move has to be put back every time.
-                if (typeinfo_cast<TeleportPortalObject*>(object) || typeinfo_cast<EnterEffectObject*>(object)) {
-                    groups.insert(effect->m_targetGroupID);
-                }
-                // A remap can turn any group into a center.
-                if (auto* spawn = typeinfo_cast<SpawnTriggerGameObject*>(object)) {
-                    for (auto const& remap : spawn->m_remapObjects) {
-                        groups.insert({remap.m_groupID, remap.m_oldGroupID, remap.m_chance});
-                    }
-                }
+        // Resets every object as the playback does, with the same random numbers. The check from the start needs the
+        // decoration too: it runs under the conditions of the playback.
+        void resetEverything(PlayLayer* layer) {
+            if (s.phase == Phase::Verify) {
+                s.lean = nullptr;
             }
-            groups.erase(0);
-            return groups;
-        }
-
-        bool mattersToRuns(GameObject* object, std::unordered_set<int> const& centers) {
-            std::span<short const> groups;
-            if (object->m_groups) {
-                groups = {object->m_groups->data(), static_cast<size_t>(object->m_groupCount)};
-            }
-            switch (object->getType()) {
-                case GameObjectType::Solid:
-                case GameObjectType::Hazard:
-                case GameObjectType::Slope:
-                    return !groups.empty() || typeid(*object) != typeid(GameObject);
-                case GameObjectType::Decoration:
-                    return typeinfo_cast<EffectGameObject*>(object) || object->m_hasGroupParentsString ||
-                        std::ranges::any_of(groups, [&](int group) { return centers.contains(group); });
-                default:
-                    return true;
-            }
-        }
-
-        void resetLevel(PlayLayer* layer, bool everything) {
-            if (!s.changingObjects) {
-                auto centers = centerGroups(layer);
-                s.changingObjects = CCArray::create();
-                for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
-                    if (mattersToRuns(object, centers)) {
-                        s.changingObjects->addObject(object);
-                    }
-                }
-                log::info("solver: a respawn resets {} of {} objects", s.changingObjects->count(), layer->m_objects->count());
-                // The level may have been played before the search.
-                everything = true;
-            }
-            // An object draws a random number when it is reset, and area effects vary its moves by it. So the
-            // numbers are drawn the way the playback draws them, and a partial reset keeps them.
-            if (everything || s.attempts % FULL_RESET_EVERY == 0) {
-                GameToolbox::fast_srand(macro::SEED);
-                layer->resetLevel();
-                return;
-            }
-            std::vector<short> variances;
-            for (auto* object : CCArrayExt<GameObject*>(s.changingObjects)) {
-                variances.push_back(object->m_varianceIndex);
-            }
-            auto* all = std::exchange(layer->m_objects, s.changingObjects.data());
+            GameToolbox::fast_srand(macro::SEED);
             layer->resetLevel();
-            layer->m_objects = all;
-            for (size_t i = 0; auto* object : CCArrayExt<GameObject*>(s.changingObjects)) {
-                object->m_varianceIndex = variances[i++];
+            if (!s.lean && s.phase != Phase::Verify) {
+                s.lean = std::make_unique<LeanLevel>(layer);
             }
         }
     }
@@ -122,7 +52,7 @@ namespace solver::detail {
 
     void restartFromStart(PlayLayer* layer) {
         setHeld(layer, 0);
-        resetLevel(layer, true);
+        resetEverything(layer);
         beginExploration(-1, 0);
         s.pickedCoins.clear();
         s.nextGate = 0;
@@ -130,11 +60,14 @@ namespace solver::detail {
 
     void respawnAt(PlayLayer* layer, Cell const& cell) {
         setHeld(layer, 0);
+        if (!s.lean) {
+            resetEverything(layer);
+        }
         // The checkpoint array stays empty except during the respawn: storeCheckpoint and
         // removeCheckpoint expect it in creation order and crash otherwise.
         auto* array = layer->m_checkpointArray;
         array->addObject(cell.checkpoint);
-        resetLevel(layer, false);
+        s.lean->respawn();
         array->removeObject(cell.checkpoint);
         GameToolbox::fast_srand(cell.rng);
         practice_fix::apply(layer->m_player1, cell.player1);
@@ -155,6 +88,6 @@ namespace solver::detail {
             }
         }
         s.cells.clear();
-        s.changingObjects = nullptr;
+        s.lean = nullptr;
     }
 }
