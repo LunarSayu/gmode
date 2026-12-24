@@ -25,13 +25,12 @@ namespace solver::detail {
             ++s.attempts;
         }
 
-        // Resets every object as the playback does, with the same random numbers. The check from the start needs the
-        // decoration too: it runs under the conditions of the playback.
+        // Resets every object as the playback does. The check from the start needs the decoration too: it runs under the
+        // conditions of the playback.
         void resetEverything(PlayLayer* layer) {
             if (s.phase == Phase::Verify) {
                 s.lean = nullptr;
             }
-            GameToolbox::fast_srand(macro::SEED);
             layer->resetLevel();
             if (!s.lean && s.phase != Phase::Verify) {
                 s.lean = std::make_unique<LeanLevel>(layer);
@@ -67,7 +66,7 @@ namespace solver::detail {
         // removeCheckpoint expect it in creation order and crash otherwise.
         auto* array = layer->m_checkpointArray;
         array->addObject(cell.checkpoint);
-        s.lean->respawn();
+        s.lean->respawn(cell.checkpoint);
         array->removeObject(cell.checkpoint);
         GameToolbox::fast_srand(cell.rng);
         practice_fix::apply(layer->m_player1, cell.player1);

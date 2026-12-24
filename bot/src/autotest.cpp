@@ -1,5 +1,6 @@
 // Development harness, built only with `build.ps1 -Autotest`: <save dir>/autotest with a level id runs the solver.
 #include "autotest_profiler.hpp"
+#include "autotest_trace.hpp"
 #include "bot.hpp"
 #include "level_queue.hpp"
 #include "level_search.hpp"
@@ -30,36 +31,9 @@ namespace {
     int probeFrames = 0;
     // A checksum of the player's way through the first ticks of a search: equal sums mean equal physics.
     constexpr uint64_t CHECKED_TICKS = 40000;
-    // With "trace", the player and the random numbers at every tick of the final check and of the playback, one file each.
+    // With "trace", compares the playback with the final check.
     bool tracing = false;
-    std::FILE* traceFile = nullptr;
-    std::string tracedPhase;
-
-    void traceTick(PlayLayer* layer) {
-        std::string phase = solver::verifying() ? "verify" : bot::mode() == bot::Mode::Playing ? "play" : "";
-        auto const& state = layer->m_gameState;
-        // A new check starts the file over.
-        if (phase != tracedPhase || (!phase.empty() && state.m_currentProgress <= 2)) {
-            if (traceFile) {
-                std::fclose(traceFile);
-                traceFile = nullptr;
-            }
-            tracedPhase = phase;
-            if (!phase.empty()) {
-                auto path = Mod::get()->getSaveDir() / fmt::format("trace-{}.txt", phase);
-                traceFile = std::fopen(path.string().c_str(), "w");
-            }
-        }
-        if (!traceFile) {
-            return;
-        }
-        std::fprintf(traceFile, "%u %.6f %llu", state.m_currentProgress, state.m_levelTime, GameToolbox::getfast_srand());
-        for (auto* p : {layer->m_player1, layer->m_player2}) {
-            std::fprintf(traceFile, " | %.5f %.5f %.5f %d%d%d %.3f %.3f %d", p->m_position.x, p->m_position.y, p->m_yVelocity,
-                p->m_isOnGround, p->m_isUpsideDown, p->m_isDashing, p->m_vehicleSize, p->m_playerSpeed, p->m_jumpBuffered);
-        }
-        std::fprintf(traceFile, " | %d %.4f %.4f\n", state.m_isDualMode, state.m_timeWarp, layer->m_extraDelta);
-    }
+    autotest::Trace trace;
 
     uint64_t wayTicks = 0;
     uint64_t waySum = 0;
@@ -358,7 +332,11 @@ class $modify(AutotestBase, GJBaseGameLayer) {
     void processQueuedButtons(float dt, bool clearInputQueue) {
         ++probeTicks;
         if (tracing && running) {
-            traceTick(PlayLayer::get());
+            if (solver::verifying()) {
+                trace.check(PlayLayer::get());
+            } else if (bot::mode() == bot::Mode::Playing) {
+                trace.play(PlayLayer::get());
+            }
         }
         if (solver::active() && wayTicks < CHECKED_TICKS) {
             for (double value : {double(m_player1->m_position.x), double(m_player1->m_position.y), m_player1->m_yVelocity,

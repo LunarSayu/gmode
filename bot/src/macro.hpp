@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+class GJBaseGameLayer;
 class GJGameLevel;
 
 namespace macro {
@@ -19,6 +20,8 @@ namespace macro {
         uint64_t seed = 0;
     };
 
+    // Makes the reset that is under way lead to the same run each time, whatever was played before.
+    void beginRun(GJBaseGameLayer* layer, uint64_t seed);
     // What names the files of a level: its id, or its name for a local level.
     std::string levelKey(GJGameLevel* level);
     geode::Result<> save(GJGameLevel* level, Macro const& macro);

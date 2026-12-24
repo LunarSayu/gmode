@@ -1,10 +1,12 @@
 #include "bot.hpp"
 #include "core/buttons.hpp"
 #include "macro.hpp"
+#include "solver.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 
 using namespace geode::prelude;
 using bot::Mode;
@@ -96,6 +98,15 @@ void bot::stop() {
 }
 
 class $modify(BotBaseLayer, GJBaseGameLayer) {
+    // resetLevel seeds the random numbers from the clock and then calls this, before it resets the objects and fires the
+    // first triggers.
+    void resetActiveEnterEffects() {
+        if (isActive(this)) {
+            macro::beginRun(this, s.macro.seed);
+        }
+        GJBaseGameLayer::resetActiveEnterEffects();
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (!isActive(this)) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
@@ -146,7 +157,6 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 class $modify(BotPlayLayer, PlayLayer) {
     void resetLevel() {
         if (s.mode != Mode::Idle) {
-            GameToolbox::fast_srand(s.macro.seed);
             // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
             if (m_isPlatformer) {
                 removeAllCheckpoints();
@@ -186,5 +196,21 @@ class $modify(BotPlayLayer, PlayLayer) {
     void onQuit() {
         s.mode = Mode::Idle;
         PlayLayer::onQuit();
+    }
+};
+
+class $modify(BotPlayer, PlayerObject) {
+    // After a dash the player takes over the rotation of its icon, which spins by the time between frames instead of the
+    // time in the level. Whether the player touches a rotated portal, orb or spike depends on that rotation, so the same
+    // presses could end differently. This puts the icon where level time would have turned it.
+    void stopDashing() {
+        if (m_isDashing && m_gameLayer && (isActive(m_gameLayer) || solver::active())) {
+            constexpr double DEGREES_PER_SECOND = 288 / 0.3;
+            // m_totalTime runs on over all attempts, so the last digits of the difference vary.
+            double seconds = std::round((m_totalTime - m_dashStartTime) * 1e6) / 1e6;
+            double degrees = DEGREES_PER_SECOND * m_gravityMod * seconds;
+            m_iconSprite->setRotation(static_cast<float>(m_isUpsideDown == m_isSideways ? degrees : -degrees));
+        }
+        PlayerObject::stopDashing();
     }
 };
