@@ -370,3 +370,17 @@ TEST(platformer_ride_ends_after_stepping_off) {
     CHECK(after <= platformer::Ride::GRACE);
     CHECK(!ride.next(false, random));
 }
+
+TEST(platformer_distance_crosses_shut_walls_only_without_a_way_around) {
+    DistanceField around(300, 300);
+    around.block({150, 0, 180, 120}, true);
+    around.solve({{270, 0, 299, 29}});
+    CHECK(around.at(15, 15) < DistanceField::THROUGH_COST);
+
+    DistanceField through(300, 300);
+    through.block({150, 0, 180, 330}, true);
+    through.solve({{270, 0, 299, 29}});
+    CHECK(through.at(15, 15) > DistanceField::THROUGH_COST);
+    CHECK(through.at(15, 15) < 2 * DistanceField::THROUGH_COST);
+    CHECK(through.at(135, 15) < through.at(15, 15));
+}

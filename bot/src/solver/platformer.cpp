@@ -219,8 +219,9 @@ namespace solver::detail {
             return false;
         }
 
-        // Walls and spikes in none of the `moved` groups stay where they are; the others may move or vanish,
-        // and passable blocks let a jump through from below.
+        // Walls and spikes outside of any group stay where they are, and passable blocks let a jump through from
+        // below. Grouped ones in none of the `moved` groups look shut, though something not known here may
+        // still open them; the others move or vanish.
         void buildField(PlayLayer* layer, std::vector<EffectGameObject*> const& spawners,
             std::vector<platformer::Rect> const& finishes, std::unordered_set<int> const& moved) {
             float width = 0;
@@ -234,7 +235,7 @@ namespace solver::detail {
                 auto type = object->getType();
                 if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && !object->m_isNoTouch &&
                     !object->m_isPassable && !inAnyGroup(object, moved)) {
-                    search.field.block(rectOf(object));
+                    search.field.block(rectOf(object), object->m_groupCount > 0);
                 } else if (object->m_objectID == TELEPORT_TRIGGER_ID) {
                     auto* teleport = static_cast<EffectGameObject*>(object);
                     std::vector<EffectGameObject*> sources;
@@ -393,7 +394,7 @@ namespace solver::detail {
             return sum;
         }
 
-        void addCell(PlayLayer* layer, uint64_t key, uint64_t place, uint64_t sector, size_t k, int waited) {
+        void addCell(PlayLayer* layer, uint64_t key, uint64_t place, uint64_t sector, size_t k, int waited, int switched) {
             auto* checkpoint = layer->createCheckpoint();
             checkpoint->retain();
             s.nodes.push_back({s.parent, k, layer->m_gameState.m_currentProgress, key, std::move(s.inputs)});
@@ -436,7 +437,7 @@ namespace solver::detail {
                 search.movedAtFront = 0;
             }
             search.archive.put(key, place, sector, k, distance, static_cast<int>(search.touched.size()),
-                {layer->m_player1->m_isOnGround, pending(layer), waited}, static_cast<int>(search.operated.size()),
+                {layer->m_player1->m_isOnGround, pending(layer), waited}, switched,
                 {static_cast<int>(position.x / platformer::SECTOR), static_cast<int>(position.y / platformer::SECTOR)});
             s.best = std::max(s.best, platformerPercent());
             for (auto forgotten : search.archive.evict(MAX_CHECKPOINTS)) {
@@ -545,19 +546,8 @@ namespace solver::detail {
         auto start = layer->m_player1->m_position;
         search.startDistance = distanceToFinish(start);
         if (!finishes.empty()) {
-            auto moved = movedGroups(layer);
-            buildField(layer, spawners, finishes, moved);
+            buildField(layer, spawners, finishes, movedGroups(layer));
             float way = search.field.at(start.x, start.y);
-            // Something opens a way by means not known here: then every grouped wall counts as open.
-            if (way == platformer::DistanceField::UNREACHABLE) {
-                for (auto* object : search.movables) {
-                    for (int i = 0; object->m_groups && i < object->m_groupCount; ++i) {
-                        moved.insert((*object->m_groups)[i]);
-                    }
-                }
-                buildField(layer, spawners, finishes, moved);
-                way = search.field.at(start.x, start.y);
-            }
             search.useField = way != platformer::DistanceField::UNREACHABLE;
             if (search.useField) {
                 search.startDistance = way;
@@ -647,7 +637,7 @@ namespace solver::detail {
             bool wanted = search.archive.wants(key, place, k);
             size_t gap = s.attempts - search.advancedAt < EASY_ATTEMPTS ? EASY_GAP : CELL_GAP;
             if (wanted && k >= s.base + gap) {
-                addCell(layer, key, place, platformer::sectorKey(players[0], progress), k, waited);
+                addCell(layer, key, place, platformer::sectorKey(players[0], progress), k, waited, progress.switched);
             }
             // Only new spots keep a run going: speeds, buttons and things that move for ever give old spots new
             // cells without end.

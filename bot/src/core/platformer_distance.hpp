@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <queue>
@@ -32,22 +33,26 @@ namespace platformer {
         // short, so the way along floors counts and not the one through the open sky.
         static constexpr int JUMP_HEIGHT = 4;
         static constexpr float AIR_COST = 4;
+        // Added per tile of a wall that may open after all: farther than any way around it, so such walls are
+        // only crossed where there is none, and in as few places as can be.
+        static constexpr float THROUGH_COST = 1000 * TILE;
         static constexpr float UNREACHABLE = std::numeric_limits<float>::infinity();
 
         DistanceField() = default;
 
         DistanceField(float width, float height)
-            : m_width(tile(width) + 1), m_height(tile(height) + 1), m_blocked(m_width * m_height),
+            : m_width(tile(width) + 1), m_height(tile(height) + 1), m_tiles(m_width * m_height),
               m_distance(m_width * m_height, UNREACHABLE) {}
 
-        // Blocks the tiles whose center the rect covers.
-        void block(Rect const& rect) {
+        // Blocks the tiles whose center the rect covers. A `shut` wall can be crossed at THROUGH_COST.
+        void block(Rect const& rect, bool shut = false) {
             for (int y = std::max(tile(rect.bottom), 0); y <= std::min(tile(rect.top), m_height - 1); ++y) {
                 for (int x = std::max(tile(rect.left), 0); x <= std::min(tile(rect.right), m_width - 1); ++x) {
                     float cx = (x + 0.5f) * TILE;
                     float cy = (y + 0.5f) * TILE;
                     if (cx >= rect.left && cx <= rect.right && cy >= rect.bottom && cy <= rect.top) {
-                        m_blocked[y * m_width + x] = true;
+                        auto& tile = m_tiles[y * m_width + x];
+                        tile = shut && tile != WALL ? SHUT : WALL;
                     }
                 }
             }
@@ -58,11 +63,11 @@ namespace platformer {
         void sealBelowFloors() {
             for (int x = 0; x < m_width; ++x) {
                 int lowest = 0;
-                while (lowest < m_height && !m_blocked[lowest * m_width + x]) {
+                while (lowest < m_height && !m_tiles[lowest * m_width + x]) {
                     ++lowest;
                 }
                 for (int y = 0; y < lowest && lowest < m_height; ++y) {
-                    m_blocked[y * m_width + x] = true;
+                    m_tiles[y * m_width + x] = WALL;
                 }
             }
         }
@@ -96,8 +101,9 @@ namespace platformer {
                 int x = at % m_width;
                 int y = at / m_width;
                 auto step = [&](int to) {
-                    if (!m_blocked[to]) {
-                        reach(to, distance + (supported(to) ? TILE : TILE * AIR_COST));
+                    if (m_tiles[to] != WALL) {
+                        reach(to, distance + (supported(to) ? TILE : TILE * AIR_COST) +
+                            (m_tiles[to] == SHUT ? THROUGH_COST : 0));
                     }
                 };
                 if (x > 0) step(at - 1);
@@ -173,16 +179,19 @@ namespace platformer {
         bool supported(int at) const {
             for (int i = 1; i <= JUMP_HEIGHT; ++i) {
                 int below = at - i * m_width;
-                if (below < 0 || m_blocked[below]) {
+                if (below < 0 || m_tiles[below]) {
                     return true;
                 }
             }
             return false;
         }
 
+        static constexpr uint8_t WALL = 1;
+        static constexpr uint8_t SHUT = 2;
+
         int m_width = 0;
         int m_height = 0;
-        std::vector<bool> m_blocked;
+        std::vector<uint8_t> m_tiles;  // 0 is open
         std::vector<float> m_distance;
         // Teleport exit to the tiles leading there.
         std::unordered_multimap<int, int> m_links;
