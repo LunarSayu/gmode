@@ -96,6 +96,15 @@ void bot::stop() {
 }
 
 class $modify(BotBaseLayer, GJBaseGameLayer) {
+    // resetLevel seeds the random numbers from the clock and then calls this, before it resets the objects and fires the
+    // first triggers.
+    void resetActiveEnterEffects() {
+        if (isActive(this)) {
+            macro::seedRandom(s.macro.seed);
+        }
+        GJBaseGameLayer::resetActiveEnterEffects();
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (!isActive(this)) {
             GJBaseGameLayer::handleButton(down, button, isPlayer1);
@@ -146,7 +155,6 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 class $modify(BotPlayLayer, PlayLayer) {
     void resetLevel() {
         if (s.mode != Mode::Idle) {
-            GameToolbox::fast_srand(s.macro.seed);
             // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
             if (m_isPlatformer) {
                 removeAllCheckpoints();

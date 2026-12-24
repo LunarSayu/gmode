@@ -25,13 +25,12 @@ namespace solver::detail {
             ++s.attempts;
         }
 
-        // Resets every object as the playback does, with the same random numbers. The check from the start needs the
-        // decoration too: it runs under the conditions of the playback.
+        // Resets every object as the playback does. The check from the start needs the decoration too: it runs under the
+        // conditions of the playback.
         void resetEverything(PlayLayer* layer) {
             if (s.phase == Phase::Verify) {
                 s.lean = nullptr;
             }
-            GameToolbox::fast_srand(macro::SEED);
             layer->resetLevel();
             if (!s.lean && s.phase != Phase::Verify) {
                 s.lean = std::make_unique<LeanLevel>(layer);

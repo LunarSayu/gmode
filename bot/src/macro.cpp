@@ -17,6 +17,11 @@ namespace {
     }
 }
 
+void macro::seedRandom(uint64_t seed) {
+    GameToolbox::fast_srand(seed);
+    *reinterpret_cast<uint64_t*>(geode::base::get() + 0x90bfd8) = seed;
+}
+
 // GDR-style JSON so other bots that honor `framerate` can read it.
 Result<> macro::save(GJGameLevel* level, Macro const& macro) {
     auto inputs = matjson::Value::array();

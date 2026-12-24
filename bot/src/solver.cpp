@@ -345,6 +345,14 @@ int solver::savedPercent(Options options) {
 }
 
 class $modify(SolverBaseLayer, GJBaseGameLayer) {
+    // The same as for the playback, see bot.cpp.
+    void resetActiveEnterEffects() {
+        if (isSearching(this)) {
+            macro::seedRandom(macro::SEED);
+        }
+        GJBaseGameLayer::resetActiveEnterEffects();
+    }
+
     void handleButton(bool down, int button, bool isPlayer1) {
         if (isSearching(this) && !s.injecting) {
             return;
