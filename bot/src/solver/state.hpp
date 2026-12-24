@@ -176,6 +176,7 @@ namespace solver::detail {
         std::mt19937_64 random{1};
         float musicVolume = 0;
         float sfxVolume = 0;
+        bool verticalSync = false;
         Clock::time_point started;
         // Seconds spent under the current time limit. Time the game stood still does not count.
         double limitUsed = 0;

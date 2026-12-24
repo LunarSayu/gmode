@@ -36,10 +36,11 @@ namespace {
         return s.active && layer == PlayLayer::get();
     }
 
-    void restoreVolume() {
+    void restoreSettings() {
         auto* engine = FMODAudioEngine::sharedEngine();
         engine->setBackgroundMusicVolume(s.musicVolume);
         engine->setEffectsVolume(s.sfxVolume);
+        CCApplication::sharedApplication()->toggleVerticalSync(s.verticalSync);
     }
 
     bool replayingSaved(PlayLayer* layer) {
@@ -70,7 +71,7 @@ namespace {
             s.stoppedAt = Clock::now();
         }
         layer->removeAllCheckpoints();
-        restoreVolume();
+        restoreSettings();
         if (layer->m_isPracticeMode) {
             layer->togglePracticeMode(false);
         }
@@ -211,6 +212,10 @@ namespace {
         s.sfxVolume = engine->m_sfxVolume;
         engine->setBackgroundMusicVolume(0);
         engine->setEffectsVolume(0);
+        // Waiting for the screen took a sixth of the search.
+        auto* application = CCApplication::sharedApplication();
+        s.verticalSync = application->getVerticalSyncEnabled();
+        application->toggleVerticalSync(false);
         if (!layer->m_isPracticeMode) {
             layer->togglePracticeMode(true);
         }
@@ -477,7 +482,7 @@ class $modify(SolverPlayLayer, PlayLayer) {
     void onQuit() {
         if (s.active) {
             saveWay(this);
-            restoreVolume();
+            restoreSettings();
             lastOutcome = Outcome::Stopped;
         }
         discard();
