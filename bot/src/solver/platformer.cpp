@@ -64,6 +64,11 @@ namespace solver::detail {
             std::vector<GameObject*> switches;
             std::vector<size_t> operated;
             std::unordered_map<uint64_t, std::vector<size_t>> operatedBy;
+            // Which of them a toggle has switched off at the start, to tell when one is switched on or off.
+            std::vector<bool> offAtStart;
+            // A switch set off for the first time may open something later: the run stands and waits there once.
+            std::vector<bool> watched;
+            std::optional<size_t> toWatch;
             size_t waitedDecisions = 0;
             bool useField = false;
             // Progress of the playback when the search reached the finish, and the attempt that last got nearer.
@@ -100,7 +105,9 @@ namespace solver::detail {
             std::unordered_map<uint64_t, std::vector<GameObject*>> touchedBy;
             float startDistance = 0;
             CCPoint closestAt;
-            float highest = 0;
+            // The corners of where cells have been.
+            CCPoint low{1e9f, 1e9f};
+            CCPoint high;
             // What the player has managed: the height stood at last, the highest one, and the highest jump.
             float ground = 0;
             float highestGround = 0;
@@ -178,10 +185,40 @@ namespace solver::detail {
             }
         }
 
-        // Walls and spikes outside of any group stay where they are; anything grouped may move or vanish, and
-        // passable blocks let a jump through from below.
+        // Triggers that move, turn or switch off what is in their target group.
+        bool movesObjects(int id) {
+            switch (id) {
+                case 901: case 1049: case 1346: case 1347: case 1595: case 1611: case 1811: case 1812: case 1814:
+                case 1815: case 2067: case 3006: case 3007: case 3008: case 3016: case 3033:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        std::unordered_set<int> movedGroups(PlayLayer* layer) {
+            std::unordered_set<int> groups;
+            for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+                if (movesObjects(object->m_objectID)) {
+                    groups.insert(static_cast<EffectGameObject*>(object)->m_targetGroupID);
+                }
+            }
+            return groups;
+        }
+
+        bool inAnyGroup(GameObject* object, std::unordered_set<int> const& groups) {
+            for (int i = 0; object->m_groups && i < object->m_groupCount; ++i) {
+                if (groups.contains((*object->m_groups)[i])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Walls and spikes in none of the `moved` groups stay where they are; the others may move or vanish,
+        // and passable blocks let a jump through from below.
         void buildField(PlayLayer* layer, std::vector<EffectGameObject*> const& spawners,
-            std::vector<platformer::Rect> const& finishes) {
+            std::vector<platformer::Rect> const& finishes, std::unordered_set<int> const& moved) {
             float width = 0;
             float height = 0;
             for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
@@ -191,8 +228,8 @@ namespace solver::detail {
             search.field = {width + 300, height + 300};
             for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
                 auto type = object->getType();
-                if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && object->m_groupCount == 0 &&
-                    !object->m_isNoTouch && !object->m_isPassable) {
+                if ((type == GameObjectType::Solid || type == GameObjectType::Hazard) && !object->m_isNoTouch &&
+                    !object->m_isPassable && !inAnyGroup(object, moved)) {
                     search.field.block(rectOf(object));
                 } else if (object->m_objectID == TELEPORT_TRIGGER_ID) {
                     auto* teleport = static_cast<EffectGameObject*>(object);
@@ -322,6 +359,26 @@ namespace solver::detail {
             return spawns > 0 || moves > 0;
         }
 
+        bool mayWait() {
+            return search.waitedDecisions * (DECISION / 2) <= s.ticks * WAIT_SHARE;
+        }
+
+        void startWaiting(PlayLayer* layer, size_t k, int waitedBefore) {
+            ++search.waits;
+            search.waiting = true;
+            search.waitStart = k;
+            search.waitedBefore = waitedBefore;
+            search.waitsForSign = pending(layer);
+        }
+
+        uint64_t collectedItems(PlayLayer* layer) {
+            uint64_t sum = 0;
+            for (auto [id, value] : layer->m_effectManager->m_itemCountMap) {
+                sum += std::max(value, 0);
+            }
+            return sum;
+        }
+
         void addCell(PlayLayer* layer, uint64_t key, uint64_t place, uint64_t sector, size_t k, int waited) {
             auto* checkpoint = layer->createCheckpoint();
             checkpoint->retain();
@@ -357,7 +414,8 @@ namespace solver::detail {
             if (search.archive.size() == 0 || distance < search.archive.closest()) {
                 search.closestAt = position;
             }
-            search.highest = std::max(search.highest, position.y);
+            search.low = ccp(std::min(search.low.x, position.x), std::min(search.low.y, position.y));
+            search.high = ccp(std::max(search.high.x, position.x), std::max(search.high.y, position.y));
             if (distance + platformer::DistanceField::TILE < search.nearest) {
                 search.nearest = distance;
                 search.advancedAt = s.attempts;
@@ -401,9 +459,11 @@ namespace solver::detail {
                 search.spots.size(), archive.sectors());
             log::info("platformer:   {} attempts since getting nearer; near that point solids have moved up to {:.0f}",
                 s.attempts - search.advancedAt, search.movedAtFront);
-            log::info("platformer:   best {}%, {:.0f} from the finish at {:.0f},{:.0f}, highest y {:.0f}, level checkpoints {}/{}, coins {}",
-                s.best, archive.closest(), search.closestAt.x, search.closestAt.y, search.highest, archive.stage(),
+            log::info("platformer:   best {}%, {:.0f} from the finish at {:.0f},{:.0f}, level checkpoints {}/{}, coins {}",
+                s.best, archive.closest(), search.closestAt.x, search.closestAt.y, archive.stage(),
                 search.checkpoints.size(), collectedCoins());
+            log::info("platformer:   cells from x {:.0f} to {:.0f}, y {:.0f} to {:.0f}", search.low.x, search.high.x,
+                search.low.y, search.high.y);
             auto [spawns, moves] = underWay(layer);
             log::info("platformer:   highest jump {:.0f} from the ground under it, highest ground stood on y {:.0f}",
                 search.highestJump, search.highestGround);
@@ -463,12 +523,27 @@ namespace solver::detail {
                 search.checkpoints.push_back(object);
             }
         }
+        for (auto* object : search.switches) {
+            search.offAtStart.push_back(object->m_isGroupDisabled);
+        }
+        search.watched.resize(search.switches.size());
         buildGrids();
         auto start = layer->m_player1->m_position;
         search.startDistance = distanceToFinish(start);
         if (!finishes.empty()) {
-            buildField(layer, spawners, finishes);
+            auto moved = movedGroups(layer);
+            buildField(layer, spawners, finishes, moved);
             float way = search.field.at(start.x, start.y);
+            // Something opens a way by means not known here: then every grouped wall counts as open.
+            if (way == platformer::DistanceField::UNREACHABLE) {
+                for (auto* object : search.movables) {
+                    for (int i = 0; object->m_groups && i < object->m_groupCount; ++i) {
+                        moved.insert((*object->m_groups)[i]);
+                    }
+                }
+                buildField(layer, spawners, finishes, moved);
+                way = search.field.at(start.x, start.y);
+            }
             search.useField = way != platformer::DistanceField::UNREACHABLE;
             if (search.useField) {
                 search.startDistance = way;
@@ -509,6 +584,11 @@ namespace solver::detail {
             if (s.coins) {
                 mixGoals(items, layer);
             }
+            if (search.toWatch && !search.waiting && player->m_isOnGround && pending(layer) && mayWait()) {
+                search.watched[*search.toWatch] = true;
+                search.toWatch.reset();
+                startWaiting(layer, k, 0);
+            }
             int waited = 0;
             if (search.waiting) {
                 ++search.waitedDecisions;
@@ -527,6 +607,14 @@ namespace solver::detail {
             for (size_t index : search.operated) {
                 platformer::addOperated(progress.operated, index);
             }
+            progress.switched = static_cast<int>(search.operated.size());
+            for (size_t i = 0; i < search.switches.size(); ++i) {
+                if (search.switches[i]->m_isGroupDisabled != search.offAtStart[i]) {
+                    platformer::addOperated(progress.operated, search.switches.size() + i);
+                    ++progress.switched;
+                }
+            }
+            progress.collected = collectedItems(layer);
             auto [level, moved] = levelState(players[0]);
             if (ccpDistance(layer->m_player1->m_position, search.closestAt) < platformer::NEAR_X) {
                 search.movedAtFront = std::max(search.movedAtFront, moved);
@@ -582,6 +670,11 @@ namespace solver::detail {
                 std::ranges::find(search.operated, i) == search.operated.end() && !object->m_isGroupDisabled &&
                 touches(layer, object)) {
                 search.operated.push_back(i);
+                if (!search.watched[i]) {
+                    search.toWatch = i;
+                    log::debug("platformer: set off the switch at {:.0f},{:.0f}", object->getPositionX(),
+                        object->getPositionY());
+                }
             }
         });
         if (s.coins) {
@@ -604,14 +697,16 @@ namespace solver::detail {
         report(layer);
         int stale = s.attempts - search.advancedAt;
         // Waits are long: without a limit they would eat half of the search.
-        search.waiting = std::bernoulli_distribution(stale > platformer::STUCK_PATIENCE ? STUCK_WAIT_CHANCE : WAIT_CHANCE)(s.random) &&
-            search.waitedDecisions * (DECISION / 2) <= s.ticks * WAIT_SHARE;
+        bool wait = std::bernoulli_distribution(stale > platformer::STUCK_PATIENCE ? STUCK_WAIT_CHANCE : WAIT_CHANCE)(s.random) &&
+            mayWait();
+        search.waiting = false;
+        search.toWatch.reset();
         std::optional<uint64_t> key;
         if (!std::bernoulli_distribution(FROM_START)(s.random)) {
-            key = search.archive.pick(s.random, stale, search.waiting);
+            key = search.archive.pick(s.random, stale, wait);
             // No cell to wait in.
-            if (!key && search.waiting) {
-                search.waiting = false;
+            if (!key && wait) {
+                wait = false;
                 key = search.archive.pick(s.random, stale);
             }
         }
@@ -619,14 +714,10 @@ namespace solver::detail {
             returnTo(layer, s.cells.at(*key));
             search.touched = search.touchedBy.at(*key);
             search.operated = search.operatedBy.at(*key);
-            if (search.waiting) {
-                ++search.waits;
-                search.waitStart = s.base;
-                search.waitedBefore = search.archive.waited(*key);
-                search.waitsForSign = pending(layer);
+            if (wait) {
+                startWaiting(layer, s.base, search.archive.waited(*key));
             }
         } else {
-            search.waiting = false;
             restartFromStart(layer);
             search.touched.clear();
             search.operated.clear();
