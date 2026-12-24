@@ -40,6 +40,7 @@ namespace autotest {
             }
             compare("game", "random", a.random, b.random);
             compare("game", "time", a.time, b.time);
+            compare("game", "total time", a.totalTime, b.totalTime);
             compare("game", "extra delta", a.extraDelta, b.extraDelta);
             compare("game", "command index", a.commandIndex, b.commandIndex);
             compare("game", "time warp", a.timeWarp, b.timeWarp);
@@ -68,6 +69,7 @@ namespace autotest {
             std::array<float, 2> rotations;
             uint64_t random;
             double time;
+            double totalTime;
             double extraDelta;
             unsigned commandIndex;
             float timeWarp;
@@ -78,7 +80,7 @@ namespace autotest {
         Tick capture(PlayLayer* layer) {
             Tick tick{{practice_fix::capture(layer->m_player1), practice_fix::capture(layer->m_player2)},
                 {layer->m_player1->getRotation(), layer->m_player2->getRotation()}, GameToolbox::getfast_srand(),
-                layer->m_gameState.m_levelTime, layer->m_extraDelta, layer->m_gameState.m_commandIndex, layer->m_gameState.m_timeWarp,
+                layer->m_gameState.m_levelTime, layer->m_gameState.m_totalTime, layer->m_extraDelta, layer->m_gameState.m_commandIndex, layer->m_gameState.m_timeWarp,
                 layer->m_gameState.m_cameraPosition, {}};
             if (m_solid.empty()) {
                 for (auto* object : geode::cocos::CCArrayExt<GameObject*>(layer->m_objects)) {

@@ -181,27 +181,38 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 };
 
 class $modify(BotPlayLayer, PlayLayer) {
-    struct Fields {
-        // Both players as the first reset of the level left them.
-        std::optional<std::array<practice_fix::Snapshot, 2>> freshPlayers;
+    // What the first reset of a level left behind, before anything was played.
+    struct Fresh {
+        std::array<practice_fix::Snapshot, 2> players;
+        double totalTime;
     };
 
+    struct Fields {
+        std::optional<Fresh> fresh;
+    };
+
+    // Under the bot every run starts as the first one does. By itself a reset keeps much of what the last attempt did to
+    // the players, like slopes, jumps and where they were a tick ago, and a clock that runs on over all attempts. The
+    // game asks that clock whether, say, 0.05 s have passed since a landing. That is exactly 12 ticks, so rounding
+    // decides, and it falls differently with every start time.
     void resetLevel() {
-        if (s.mode != Mode::Idle) {
-            // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
-            if (m_isPlatformer) {
-                removeAllCheckpoints();
-            }
+        bool underBot = s.mode != Mode::Idle || solver::active();
+        // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
+        if (s.mode != Mode::Idle && m_isPlatformer) {
+            removeAllCheckpoints();
+        }
+        if (underBot) {
+            // As resetLevelFromStart does. Otherwise the camera would start further left.
+            m_freezeStartCamera = true;
         }
         PlayLayer::resetLevel();
-        // A reset leaves much of what the last attempt did to the players: slopes, jumps, where they were a tick ago. A run
-        // would start turned differently for it, so under the bot every run starts as the first one did.
-        auto& fresh = m_fields->freshPlayers;
+        auto& fresh = m_fields->fresh;
         if (!fresh) {
-            fresh = {practice_fix::capture(m_player1), practice_fix::capture(m_player2)};
-        } else if (s.mode != Mode::Idle || solver::active()) {
-            practice_fix::apply(m_player1, (*fresh)[0]);
-            practice_fix::apply(m_player2, (*fresh)[1]);
+            fresh = Fresh{{practice_fix::capture(m_player1), practice_fix::capture(m_player2)}, m_gameState.m_totalTime};
+        } else if (underBot && m_checkpointArray->count() == 0) {
+            practice_fix::apply(m_player1, fresh->players[0]);
+            practice_fix::apply(m_player2, fresh->players[1]);
+            m_gameState.m_totalTime = fresh->totalTime;
         }
         if (s.mode == Mode::Recording) {
             s.macro.inputs.clear();
