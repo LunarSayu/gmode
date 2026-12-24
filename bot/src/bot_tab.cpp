@@ -24,6 +24,37 @@ namespace {
         options.timeLimit = std::clamp(minutes, 0, 600) * 60;
     }
 
+    // Starting over, and going on: a stopped search in this level, or else the way saved by an earlier one.
+    void drawStart(bool enabled) {
+        bool resumable = solver::canResume();
+        int saved = solver::savedPercent(options);
+        ImGui::BeginDisabled(!enabled);
+        if (gd_style::button(resumable ? "Продолжить поиск" : "Пройти сам", {160, gd_style::BIG_HEIGHT})) {
+            resumable ? solver::resume(options.timeLimit) : solver::start(options);
+        }
+        ImGui::SameLine();
+        if (gd_style::button("Записать", {160, gd_style::BIG_HEIGHT})) {
+            bot::record();
+        }
+        ImGui::SameLine();
+        if (gd_style::button("Воспроизвести", {160, gd_style::BIG_HEIGHT})) {
+            bot::play();
+        }
+        if (resumable || saved > 0) {
+            if (resumable) {
+                ImGui::TextWrapped("Поиск остановлен. Продолжить можно, пока ты не вышел из уровня; галочки берутся прежние.");
+            } else {
+                ImGui::Text("Есть найденный раньше путь до %d%%, бот начнёт с него.", saved);
+            }
+            if (gd_style::button("Искать с нуля", {160, gd_style::BIG_HEIGHT})) {
+                auto fresh = options;
+                fresh.fromSaved = false;
+                solver::start(fresh);
+            }
+        }
+        ImGui::EndDisabled();
+    }
+
     void drawSearch() {
         auto progress = solver::progress();
         gd_style::progress(progress.best / 100.f, fmt::format("Лучший результат: {}%", progress.best).c_str());
@@ -57,19 +88,7 @@ void bot_tab::draw() {
         if (queued) {
             ImGui::TextWrapped("Идёт автопрохождение. Чтобы запустить бота здесь, останови его на соседней вкладке.");
         }
-        ImGui::BeginDisabled(!level || queued);
-        if (gd_style::button("Пройти сам", {160, gd_style::BIG_HEIGHT})) {
-            solver::start(options);
-        }
-        ImGui::SameLine();
-        if (gd_style::button("Записать", {160, gd_style::BIG_HEIGHT})) {
-            bot::record();
-        }
-        ImGui::SameLine();
-        if (gd_style::button("Воспроизвести", {160, gd_style::BIG_HEIGHT})) {
-            bot::play();
-        }
-        ImGui::EndDisabled();
+        drawStart(level && !queued);
     } else if (gd_style::button("Стоп", {160, gd_style::BIG_HEIGHT}, gd_style::Tint::Red)) {
         solver::stop();
         bot::stop();

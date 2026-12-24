@@ -13,6 +13,8 @@ namespace solver::detail {
     // The polished run failed at `frame`: puts back the last removals before it, or everything. False if even the found
     // inputs fail.
     bool repair(unsigned frame);
+    // Goes on polishing or checking after the search was stopped there.
+    void resumePolish(PlayLayer* layer);
     // Replays `inputs` from the latest valid anchor at or before `frame`.
     void replayFrom(PlayLayer* layer, std::vector<macro::Input> inputs, unsigned frame);
 }

@@ -5,6 +5,7 @@
 #include "solver/platformer.hpp"
 #include "solver/polish.hpp"
 #include "solver/respawn.hpp"
+#include "solver/saved.hpp"
 #include "solver/state.hpp"
 
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -25,6 +26,10 @@ namespace {
     constexpr auto FRAME_BUDGET = std::chrono::milliseconds(50);
     constexpr float TICK = 1.f / 240.f;
     constexpr float WORLD_SIZE = 1e6f;
+    // How often a long search saves its best way, in case the game crashes.
+    constexpr double SAVE_EVERY = 60;
+    // Names the run that replays a saved way.
+    constexpr auto SAVED_WAY = "saved";
 
     Outcome lastOutcome = Outcome::None;
 
@@ -38,6 +43,16 @@ namespace {
         engine->setEffectsVolume(s.sfxVolume);
     }
 
+    bool replayingSaved(PlayLayer* layer) {
+        return s.way == SAVED_WAY && s.retry && layer->m_gameState.m_currentProgress < s.retry->until;
+    }
+
+    // Frees what a search holds, stopped or not.
+    void discard() {
+        releaseCells();
+        s = State{};
+    }
+
     // Leaves the search. The level goes on in normal mode.
     void cleanUp(PlayLayer* layer, Outcome outcome) {
         log::info("solver {}: {} attempts, {} cells, {} ticks in {:.1f}s", outcome == Outcome::Solved ? "solved" : "stopped",
@@ -45,7 +60,16 @@ namespace {
         lastOutcome = outcome;
         setHeld(layer, 0);
         s.active = false;
-        releaseCells();
+        if (outcome == Outcome::Solved) {
+            releaseCells();
+            s.level = nullptr;
+        } else {
+            saveWay(layer);
+            s.stoppedReplaying = replayingSaved(layer);
+            // The player may play on: the first respawn after resuming has to reset every object again.
+            s.changingObjects = nullptr;
+            s.stoppedAt = Clock::now();
+        }
         layer->removeAllCheckpoints();
         restoreVolume();
         if (layer->m_isPracticeMode) {
@@ -60,6 +84,7 @@ namespace {
             lastOutcome = Outcome::GaveUp;
             return;
         }
+        deleteSavedWays(layer);
         bot::play();
         bot::setStatus(fmt::format("Путь найден за {:.0f} с, попыток: {}. Бот проходит уровень.", s.searchSeconds, s.attempts));
     }
@@ -96,6 +121,10 @@ namespace {
     // A death, the level end or a gate missed.
     void endRun(PlayLayer* layer) {
         bool success = s.finished && !s.died && hasAllCoins();
+        if (s.phase == Phase::Search && !success && replayingSaved(layer)) {
+            s.savedBroken = true;
+            log::info("solver: the saved way ended early at {:.1f}% ({}), searching on", layer->getCurrentPercent(), s.cause);
+        }
         if (s.phase == Phase::Search && !success) {
             layer->m_isPlatformer ? platformerRunEnded(layer) : logStuck(layer);
         }
@@ -137,6 +166,8 @@ namespace {
             s.limitUsed = 0;
             return true;
         }
+        // A resumed search gets the whole limit again.
+        s.limitUsed = 0;
         cleanUp(layer, Outcome::GaveUp);
         bot::setStatus(fmt::format("Не нашёл путь за отведённое время. Лучший результат: {}%.", s.best));
         return false;
@@ -162,8 +193,29 @@ namespace {
             log::info("solver reached {}% after {} attempts, {} cells", percent, s.attempts, s.cells.size());
         }
         s.best = std::max(s.best, percent);
+        if (replayingSaved(layer)) {
+            bot::setStatus(fmt::format("Повторяю найденный раньше путь: {}%", percent));
+            return;
+        }
         auto coins = s.coins ? fmt::format(", монет {}/{}", collectedCoins(), s.requiredCoins) : "";
         bot::setStatus(fmt::format("Ищу путь: {}% (лучший {}%){}, попыток: {}", percent, s.best, coins, s.attempts));
+    }
+
+    // Takes the level over for a search: no pause menu, no sound, practice mode without checkpoints.
+    void takeOver(PlayLayer* layer) {
+        bot::stop();
+        if (auto* pause = CCScene::get()->getChildByType<PauseLayer>(0)) {
+            pause->onResume(nullptr);
+        }
+        auto* engine = FMODAudioEngine::sharedEngine();
+        s.musicVolume = engine->m_musicVolume;
+        s.sfxVolume = engine->m_sfxVolume;
+        engine->setBackgroundMusicVolume(0);
+        engine->setEffectsVolume(0);
+        if (!layer->m_isPracticeMode) {
+            layer->togglePracticeMode(true);
+        }
+        layer->removeAllCheckpoints();
     }
 }
 
@@ -197,21 +249,17 @@ void solver::start(Options options) {
         bot::setStatus("Сначала зайди в уровень.");
         return;
     }
-    bot::stop();
-    if (auto* pause = CCScene::get()->getChildByType<PauseLayer>(0)) {
-        pause->onResume(nullptr);
-    }
-    auto* engine = FMODAudioEngine::sharedEngine();
+    discard();
     int required = std::min(layer->m_level->m_coins, MAX_COINS);
     s = State{
         .active = true,
+        .level = layer,
+        .savedAt = Clock::now(),
         .options = options,
         .coins = options.coins && required > 0,
         .requiredCoins = required,
         // Gates assume the level is passed left to right.
         .portals = options.portals && !layer->m_isPlatformer,
-        .musicVolume = engine->m_musicVolume,
-        .sfxVolume = engine->m_sfxVolume,
         .started = Clock::now(),
     };
     findCoins(layer);
@@ -224,13 +272,14 @@ void solver::start(Options options) {
     log::info("solver started on {} ({}): coins {} ({} of {} coin objects), {} portal gates",
         std::string(layer->m_level->m_levelName), layer->m_level->m_levelID.value(), s.coins, s.requiredCoins,
         s.coinObjects.size(), s.gates.size());
-    engine->setBackgroundMusicVolume(0);
-    engine->setEffectsVolume(0);
-    if (!layer->m_isPracticeMode) {
-        layer->togglePracticeMode(true);
-    }
-    layer->removeAllCheckpoints();
+    takeOver(layer);
     restartFromStart(layer);
+    // The way of an earlier search is replayed like a run to try again, which takes cells along it.
+    if (auto const* way = options.fromSaved ? savedWay(layer, s.coins, s.portals) : nullptr) {
+        log::info("solver: replaying the saved way to {}%, {} inputs", way->percent, way->inputs.size());
+        s.retry = classic::Retry{.script = way->inputs, .until = way->reach, .end = way->reach / DECISION};
+        s.way = SAVED_WAY;
+    }
     // Measures from where the player stands, so only now that it is at the start.
     if (layer->m_isPlatformer) {
         startPlatformer(layer);
@@ -243,6 +292,43 @@ void solver::stop() {
         cleanUp(layer, Outcome::Stopped);
         bot::setStatus("Остановлено.");
     }
+}
+
+bool solver::canResume() {
+    return !s.active && s.level && s.level == PlayLayer::get();
+}
+
+void solver::resume(int timeLimit) {
+    if (!canResume()) {
+        return;
+    }
+    auto* layer = PlayLayer::get();
+    takeOver(layer);
+    s.active = true;
+    s.options.timeLimit = timeLimit;
+    // The time stopped does not count.
+    s.started += Clock::now() - s.stoppedAt;
+    log::info("solver resumed after {} attempts, {} cells", s.attempts, s.cells.size());
+    if (s.phase != Phase::Search) {
+        resumePolish(layer);
+    } else if (s.stoppedReplaying) {
+        restartFromStart(layer);
+        s.nextScripted = 0;
+    } else if (layer->m_isPlatformer) {
+        platformerRestart(layer);
+    } else {
+        restart(layer);
+    }
+    bot::setStatus("Ищу путь дальше…");
+}
+
+int solver::savedPercent(Options options) {
+    auto* layer = PlayLayer::get();
+    if (!layer) {
+        return 0;
+    }
+    auto const* way = savedWay(layer, options.coins && layer->m_level->m_coins > 0, options.portals);
+    return way ? way->percent : 0;
 }
 
 class $modify(SolverBaseLayer, GJBaseGameLayer) {
@@ -320,6 +406,9 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
             }
         }
         if (s.active && checkTimeLimit(layer)) {
+            if (secondsSince(s.savedAt) > SAVE_EVERY) {
+                saveWay(layer);
+            }
             report(layer);
         }
     }
@@ -388,13 +477,26 @@ class $modify(SolverPlayLayer, PlayLayer) {
         PlayLayer::storeCheckpoint(checkpoint);
     }
 
+    // A new level: whatever a search kept belongs to one that is gone.
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        discard();
+        forgetLevel();
+        return PlayLayer::init(level, dontCreateObjects);
+    }
+
+    void startGame() {
+        PlayLayer::startGame();
+        readLevel(this);
+    }
+
+    // Checkpoints and cells point into this level.
     void onQuit() {
         if (s.active) {
+            saveWay(this);
             restoreVolume();
-            releaseCells();
-            s = State{};
             lastOutcome = Outcome::Stopped;
         }
+        discard();
         PlayLayer::onQuit();
     }
 };

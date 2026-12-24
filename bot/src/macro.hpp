@@ -5,6 +5,7 @@
 #include <Geode/Result.hpp>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 class GJGameLevel;
@@ -18,6 +19,8 @@ namespace macro {
         uint64_t seed = 0;
     };
 
+    // What names the files of a level: its id, or its name for a local level.
+    std::string levelKey(GJGameLevel* level);
     geode::Result<> save(GJGameLevel* level, Macro const& macro);
     geode::Result<Macro> load(GJGameLevel* level);
     bool exists(GJGameLevel* level);

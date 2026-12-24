@@ -79,6 +79,14 @@ namespace solver::detail {
 
     struct State {
         bool active = false;
+        // The level searched. A stopped search keeps everything and can go on while the player stays in it.
+        PlayLayer* level = nullptr;
+        Clock::time_point stoppedAt;
+        // Stopped halfway through replaying the saved way.
+        bool stoppedReplaying = false;
+        Clock::time_point savedAt;
+        // The saved way died early when replayed, so a shorter one may take its place.
+        bool savedBroken = false;
         Phase phase = Phase::Search;
         Options options;
         bool coins = false;
@@ -139,6 +147,7 @@ namespace solver::detail {
         // the inputs injected now. Polish tests removing polished[pair] and
         // polished[partner], the next input of the same button.
         std::vector<macro::Input> found;
+        unsigned foundFrame = 0;
         std::vector<macro::Input> polished;
         std::vector<macro::Input> replay;
         std::vector<Anchor> anchors;

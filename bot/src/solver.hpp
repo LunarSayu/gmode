@@ -10,6 +10,8 @@ namespace solver {
         bool portals = true;
         // Seconds of search before settling for fewer coins, and then before giving up. 0 is no limit.
         int timeLimit = 0;
+        // Starts by replaying the way an earlier search of this level saved, if there is one.
+        bool fromSaved = true;
     };
 
     enum class Outcome { None, Running, Solved, GaveUp, Stopped };
@@ -31,5 +33,10 @@ namespace solver {
     Outcome outcome();
     Progress progress();
     void start(Options options);
+    // Keeps what was found: resume() goes on from it while the player stays in the level.
     void stop();
+    bool canResume();
+    void resume(int timeLimit);
+    // How far the saved way of this level leads that a search with these options would start from. 0 if none.
+    int savedPercent(Options options);
 }
