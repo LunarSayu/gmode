@@ -232,6 +232,10 @@ bool solver::active() {
     return s.active;
 }
 
+bool solver::verifying() {
+    return s.active && s.phase == Phase::Verify;
+}
+
 solver::Outcome solver::outcome() {
     return s.active ? Outcome::Running : lastOutcome;
 }

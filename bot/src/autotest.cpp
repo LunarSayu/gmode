@@ -25,10 +25,42 @@ namespace {
     autotest::Profiler profiler;
     bool quitAfter = false;
     bool running = false;
+    bool wasPlaying = false;
     uint64_t probeTicks = 0;
     int probeFrames = 0;
     // A checksum of the player's way through the first ticks of a search: equal sums mean equal physics.
     constexpr uint64_t CHECKED_TICKS = 40000;
+    // With "trace", the player and the random numbers at every tick of the final check and of the playback, one file each.
+    bool tracing = false;
+    std::FILE* traceFile = nullptr;
+    std::string tracedPhase;
+
+    void traceTick(PlayLayer* layer) {
+        std::string phase = solver::verifying() ? "verify" : bot::mode() == bot::Mode::Playing ? "play" : "";
+        auto const& state = layer->m_gameState;
+        // A new check starts the file over.
+        if (phase != tracedPhase || (!phase.empty() && state.m_currentProgress <= 2)) {
+            if (traceFile) {
+                std::fclose(traceFile);
+                traceFile = nullptr;
+            }
+            tracedPhase = phase;
+            if (!phase.empty()) {
+                auto path = Mod::get()->getSaveDir() / fmt::format("trace-{}.txt", phase);
+                traceFile = std::fopen(path.string().c_str(), "w");
+            }
+        }
+        if (!traceFile) {
+            return;
+        }
+        std::fprintf(traceFile, "%u %.6f %llu", state.m_currentProgress, state.m_levelTime, GameToolbox::getfast_srand());
+        for (auto* p : {layer->m_player1, layer->m_player2}) {
+            std::fprintf(traceFile, " | %.5f %.5f %.5f %d%d%d %.3f %.3f %d", p->m_position.x, p->m_position.y, p->m_yVelocity,
+                p->m_isOnGround, p->m_isUpsideDown, p->m_isDashing, p->m_vehicleSize, p->m_playerSpeed, p->m_jumpBuffered);
+        }
+        std::fprintf(traceFile, " | %d %.4f %.4f\n", state.m_isDualMode, state.m_timeWarp, layer->m_extraDelta);
+    }
+
     uint64_t wayTicks = 0;
     uint64_t waySum = 0;
     solver::Options options;
@@ -293,6 +325,7 @@ class $modify(AutotestMenu, MenuLayer) {
         probe = text.unwrap().find("probe") != std::string::npos;
         dump = text.unwrap().find("dump") != std::string::npos;
         profiling = text.unwrap().find("profile") != std::string::npos;
+        tracing = text.unwrap().find("trace") != std::string::npos;
         searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
@@ -324,6 +357,9 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
         ++probeTicks;
+        if (tracing && running) {
+            traceTick(PlayLayer::get());
+        }
         if (solver::active() && wayTicks < CHECKED_TICKS) {
             for (double value : {double(m_player1->m_position.x), double(m_player1->m_position.y), m_player1->m_yVelocity,
                                  double(m_gameState.m_currentProgress)}) {
@@ -344,6 +380,12 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         if (running && !resumeAt && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
         }
+        // The playback stops only by dying: levelComplete ends the test itself.
+        bool playing = bot::mode() == bot::Mode::Playing;
+        if (running && wasPlaying && !playing) {
+            endTest("playback died");
+        }
+        wasPlaying = playing;
         if (running && searchOnly && solver::outcome() == solver::Outcome::Solved) {
             endTest("path found");
         }

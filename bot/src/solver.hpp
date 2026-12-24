@@ -29,6 +29,8 @@ namespace solver {
     };
 
     bool active();
+    // Whether this is the last replay of a found path, under the conditions of the playback.
+    bool verifying();
     // How the last search ended. After Solved the bot plays the found inputs back.
     Outcome outcome();
     Progress progress();
