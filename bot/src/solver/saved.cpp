@@ -34,6 +34,16 @@ namespace solver::detail {
             return *file;
         }
 
+        // Where the player was at each cell on the way to `node`.
+        std::vector<saved_way::Mark> marksTo(int node) {
+            std::vector<saved_way::Mark> marks;
+            for (int n : classic::chain(s.nodes, node)) {
+                auto const& position = s.cells.at(s.nodes[n].cell).player1.m_position;
+                marks.push_back({s.nodes[n].frame, position.x, position.y});
+            }
+            return marks;
+        }
+
         // The way to the cell that got furthest with the most coins, or the finished one.
         saved_way::Way bestWay(PlayLayer* layer) {
             saved_way::Way way{.level = *cache.level, .coins = s.coins, .portals = s.portals};
@@ -42,6 +52,7 @@ namespace solver::detail {
                 way.reach = s.foundFrame;
                 way.percent = 100;
                 way.inputs = s.found;
+                way.marks = marksTo(s.parent);
                 return way;
             }
             Cell const* best = nullptr;
@@ -56,6 +67,7 @@ namespace solver::detail {
                 way.reach = s.nodes[best->node].frame;
                 way.percent = std::clamp(static_cast<int>(100 * best->position.x / layer->m_levelLength), 1, 99);
                 way.inputs = classic::inputsTo(s.nodes, best->node);
+                way.marks = marksTo(best->node);
             }
             return way;
         }
@@ -76,7 +88,7 @@ namespace solver::detail {
         }
         auto way = bestWay(layer);
         auto const* old = savedWay(layer, way.coins, way.portals);
-        if (way.reach == 0 || (old && !saved_way::beats(way, *old) && !s.savedBroken)) {
+        if (way.reach == 0 || (old && !saved_way::beats(way, *old))) {
             return;
         }
         auto path = wayPath(layer, way.coins);
@@ -95,6 +107,17 @@ namespace solver::detail {
         }
         log::info("solver: saved the way to {}%, {} inputs", way.percent, way.inputs.size());
         cache.files[way.coins] = std::move(way);
+    }
+
+    void dropSavedWay(PlayLayer* layer) {
+        auto path = wayPath(layer, s.coins);
+        auto failed = path;
+        failed += ".failed";
+        if (auto moved = asp::fs::rename(path, failed); !moved) {
+            log::warn("solver: cannot set the saved way aside: {}", moved.unwrapErr());
+            (void)asp::fs::removeFile(path);
+        }
+        cache.files[s.coins].reset();
     }
 
     void deleteSavedWays(PlayLayer* layer) {

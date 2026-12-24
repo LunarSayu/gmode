@@ -89,6 +89,21 @@ namespace {
         bot::setStatus(fmt::format("Путь найден за {:.0f} с, попыток: {}. Бот проходит уровень.", s.searchSeconds, s.attempts));
     }
 
+    // Tells where a replayed way first differs from the run that saved it.
+    void compareWithSaved(PlayLayer* layer) {
+        unsigned frame = layer->m_gameState.m_currentProgress;
+        while (s.nextMark < s.marks.size() && s.marks[s.nextMark].frame <= frame) {
+            auto const& mark = s.marks[s.nextMark++];
+            auto position = layer->m_player1->m_position;
+            if (mark.frame == frame && std::abs(position.x - mark.x) < 1 && std::abs(position.y - mark.y) < 1) {
+                continue;
+            }
+            log::info("solver: the replay left the saved way at progress {} (now {}): {:.1f},{:.1f} instead of {:.1f},{:.1f}",
+                mark.frame, frame, position.x, position.y, mark.x, mark.y);
+            s.nextMark = s.marks.size();
+        }
+    }
+
     constexpr int STUCK_LOG_EVERY = 500;
 
     // Counts what ends the runs near the front once it stands still, and logs the most common causes.
@@ -122,8 +137,10 @@ namespace {
     void endRun(PlayLayer* layer) {
         bool success = s.finished && !s.died && hasAllCoins();
         if (s.phase == Phase::Search && !success && replayingSaved(layer)) {
-            s.savedBroken = true;
-            log::info("solver: the saved way ended early at {:.1f}% ({}), searching on", layer->getCurrentPercent(), s.cause);
+            log::info("solver: the saved way ended early at {:.1f}% ({}), progress {} of {}, {} of {} inputs in, searching on",
+                layer->getCurrentPercent(), s.cause, layer->m_gameState.m_currentProgress, s.retry->until, s.nextScripted,
+                s.retry->script.size());
+            dropSavedWay(layer);
         }
         if (s.phase == Phase::Search && !success) {
             layer->m_isPlatformer ? platformerRunEnded(layer) : logStuck(layer);
@@ -292,6 +309,10 @@ void solver::start(Options options) {
         log::info("solver: replaying the saved way to {}%, {} inputs", way->percent, way->inputs.size());
         s.retry = classic::Retry{.script = way->inputs, .until = way->reach, .end = way->reach / DECISION};
         s.way = SAVED_WAY;
+        s.marks = way->marks;
+        // Once more: the check from the start, which paths are known to hold in, resets a level that has been reset
+        // and made lean before.
+        restartFromStart(layer);
     }
     // Measures from where the player stands, so only now that it is at the start.
     if (layer->m_isPlatformer) {
@@ -327,6 +348,7 @@ void solver::resume(int timeLimit) {
     } else if (s.stoppedReplaying) {
         restartFromStart(layer);
         s.nextScripted = 0;
+        s.nextMark = 0;
     } else if (layer->m_isPlatformer) {
         platformerRestart(layer);
     } else {
@@ -370,9 +392,16 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
                     held = macro::applyInput(held, input);
                     setHeld(this, held);
                 }
-            } else if (s.want != s.held) {
-                macro::appendChanges(s.inputs, m_gameState.m_currentProgress, s.held, s.want);
-                setHeld(this, s.want);
+            } else {
+                // A saved way was found by other runs: their ticks need not end where the decisions of this one do,
+                // so its inputs go in by the tick, as in the check from the start.
+                if (s.retry && s.way == SAVED_WAY && m_gameState.m_currentProgress < s.retry->until) {
+                    s.want = macro::applyDue(s.retry->script, s.nextScripted, m_gameState.m_currentProgress, s.want);
+                }
+                if (s.want != s.held) {
+                    macro::appendChanges(s.inputs, m_gameState.m_currentProgress, s.held, s.want);
+                    setHeld(this, s.want);
+                }
             }
         }
         GJBaseGameLayer::processQueuedButtons(dt, clearInputQueue);
@@ -396,6 +425,9 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
             }
             if (!running) {
                 continue;
+            }
+            if (s.phase == Phase::Search && replayingSaved(layer)) {
+                compareWithSaved(layer);
             }
             GJBaseGameLayer::update(TICK);
             ++s.ticks;

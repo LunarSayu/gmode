@@ -42,21 +42,25 @@ namespace {
     std::map<std::string, double> profile;
     int resets = 0;
 
-    // "pause20" stops the search after 20 s and resumes it a little later.
+    // "pause200" stops the search after 200 attempts and resumes it a little later.
     int pauseAfter = 0;
     std::optional<std::chrono::steady_clock::time_point> resumeAt;
     constexpr auto PAUSE_LENGTH = std::chrono::seconds(5);
 
     void pauseAndResume() {
-        if (pauseAfter > 0 && solver::active() && solver::progress().seconds >= pauseAfter) {
+        if (pauseAfter > 0 && solver::active() && solver::progress().attempts >= pauseAfter) {
             pauseAfter = 0;
             resumeAt = std::chrono::steady_clock::now() + PAUSE_LENGTH;
             log::info("autotest: stopping the search after {} attempts", solver::progress().attempts);
             Loader::get()->queueInMainThread([] { solver::stop(); });
         } else if (resumeAt && !solver::active() && std::chrono::steady_clock::now() >= *resumeAt) {
-            resumeAt.reset();
+            // Stays set until the search runs again: the test would end as stopped before that.
+            resumeAt = std::chrono::steady_clock::time_point::max();
             log::info("autotest: resuming the search, can resume {}", solver::canResume());
-            Loader::get()->queueInMainThread([] { solver::resume(options.timeLimit); });
+            Loader::get()->queueInMainThread([] {
+                solver::resume(options.timeLimit);
+                resumeAt.reset();
+            });
         }
     }
 

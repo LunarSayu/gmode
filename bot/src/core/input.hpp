@@ -37,6 +37,14 @@ namespace macro {
         return held;
     }
 
+    // The held buttons once every input due by `frame` is in. `next` counts the inputs already in.
+    inline buttons::Mask applyDue(std::vector<Input> const& inputs, size_t& next, uint32_t frame, buttons::Mask held) {
+        while (next < inputs.size() && inputs[next].frame <= frame) {
+            held = applyInput(held, inputs[next++]);
+        }
+        return held;
+    }
+
     // The next input of the same button after `index`, or inputs.size().
     inline size_t nextOfSameButton(std::vector<Input> const& inputs, size_t index) {
         for (size_t i = index + 1; i < inputs.size(); ++i) {

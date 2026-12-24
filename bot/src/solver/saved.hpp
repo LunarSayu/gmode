@@ -7,6 +7,8 @@
 namespace solver::detail {
     // The way saved for this level that a search with these options can start from, or nullptr.
     saved_way::Way const* savedWay(PlayLayer* layer, bool coins, bool portals);
+    // The saved way died early when replayed: it is set aside, so that nothing promises it any more.
+    void dropSavedWay(PlayLayer* layer);
     // Saves the best way of the search, unless the file holds a better one.
     void saveWay(PlayLayer* layer);
     // The level is beaten.
