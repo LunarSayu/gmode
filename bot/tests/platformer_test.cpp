@@ -231,7 +231,14 @@ TEST(platformer_keys_tell_what_has_been_operated) {
     CHECK(first == second);
     CHECK(platformer::cellKey(players, 0, {}) != platformer::cellKey(players, 0, {.operated = first}));
     CHECK(platformer::spotKey(player, {}) != platformer::spotKey(player, {.operated = first}));
-    CHECK(platformer::sectorKey(player, {}) != platformer::sectorKey(player, {.operated = first}));
+    CHECK(platformer::sectorKey(player, {}) != platformer::sectorKey(player, {.switched = 2}));
+}
+
+TEST(platformer_sectors_do_not_tell_every_combination_apart) {
+    Motion player{.x = 105, .y = 45};
+    CHECK(platformer::sectorKey(player, {.items = 1, .operated = 5, .switched = 1, .collected = 5}) ==
+        platformer::sectorKey(player, {.items = 2, .operated = 9, .switched = 1, .collected = 6}));
+    CHECK(platformer::sectorKey(player, {.collected = 3}) != platformer::sectorKey(player, {.collected = 40}));
 }
 
 TEST(platformer_archive_prefers_operated_ways_when_stuck) {

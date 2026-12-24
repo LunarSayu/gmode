@@ -3,6 +3,7 @@
 #include "buttons.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -67,7 +68,10 @@ namespace platformer {
         int coins = 0;
         int stage = 0;  // level checkpoints touched
         int waited = 0;  // how long a waiting run has stood here, in steps; 0 for other runs
-        uint64_t operated = 0;  // which touch triggers have been set off, see addOperated
+        uint64_t operated = 0;  // which touch triggers have been set off or switched, see addOperated
+        // How many of those there are, and the sum of the item counters.
+        int switched = 0;
+        uint64_t collected = 0;
     };
 
     inline void mix(uint64_t& hash, int64_t value) {
@@ -158,11 +162,16 @@ namespace platformer {
         return key;
     }
 
+    // Sectors only count the switches and tell the item counters apart by their size: every combination of
+    // the exact ones would be a part of the level of its own, thousands of them where there are many.
     inline uint64_t sectorKey(Motion const& p, Progress const& progress) {
         uint64_t key = 0;
         mix(key, step(p.x, SECTOR));
         mix(key, step(p.y, SECTOR));
-        mixProgress(key, progress);
+        mix(key, progress.coins);
+        mix(key, progress.stage);
+        mix(key, progress.switched);
+        mix(key, std::bit_width(progress.collected));
         return key;
     }
 
