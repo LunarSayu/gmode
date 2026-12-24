@@ -7,6 +7,8 @@
 #include <Geode/modify/CCKeyboardDispatcher.hpp>
 #include <imgui-cocos.hpp>
 
+#include <cfloat>
+
 using namespace geode::prelude;
 
 namespace {
@@ -14,6 +16,8 @@ namespace {
         // GD hides the system cursor inside levels, so ImGui draws its own there.
         ImGui::GetIO().MouseDrawCursor = PlayLayer::get() != nullptr;
         ImGui::SetNextWindowSize({640, 600}, ImGuiCond_FirstUseEver);
+        // Older versions saved a window too low for the queue tab.
+        ImGui::SetNextWindowSizeConstraints({640, 600}, {FLT_MAX, FLT_MAX});
         ImGui::Begin("gmode", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);
         gd_style::title("gmode");
         ImGui::TextDisabled("%s - Home: скрыть/показать", Mod::get()->getVersion().toVString().c_str());
