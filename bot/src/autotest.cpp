@@ -76,7 +76,7 @@ namespace {
 
     // Writes every object as the game sees it to <save dir>/dump-<level id>.csv.
     void dumpObjects(PlayLayer* layer) {
-        std::string text = "id,type,x,y,width,height,rotation,disabled,groups,target,center,item,class\n";
+        std::string text = "id,type,x,y,width,height,rotation,disabled,groups,target,center,item,class,passable,notouch,events,save\n";
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
             auto rect = object->getObjectRect();
             std::string groups;
@@ -84,10 +84,20 @@ namespace {
                 groups += fmt::format("{}{}", i ? "." : "", (*object->m_groups)[i]);
             }
             auto* effect = typeinfo_cast<EffectGameObject*>(object);
-            text += fmt::format("{},{},{:.1f},{:.1f},{:.1f},{:.1f},{:.0f},{},{},{},{},{},{}\n", object->m_objectID,
+            std::string events;
+            if (auto* link = typeinfo_cast<EventLinkTrigger*>(object)) {
+                for (int event : link->m_eventIDs) {
+                    events += fmt::format("{}{}", events.empty() ? "" : ".", event);
+                }
+            }
+            // What the editor would save for a trigger, with its own commas kept out of the columns.
+            std::string save = effect ? std::string(object->getSaveString(layer)) : std::string();
+            std::ranges::replace(save, ',', ';');
+            text += fmt::format("{},{},{:.1f},{:.1f},{:.1f},{:.1f},{:.0f},{},{},{},{},{},{},{},{},{},{}\n", object->m_objectID,
                 static_cast<int>(object->getType()), rect.getMidX(), rect.getMidY(), rect.size.width, rect.size.height,
                 object->getRotation(), static_cast<int>(object->m_isGroupDisabled), groups, effect ? effect->m_targetGroupID : 0,
-                effect ? effect->m_centerGroupID : 0, effect ? effect->m_itemID : 0, typeid(*object).name());
+                effect ? effect->m_centerGroupID : 0, effect ? effect->m_itemID : 0, typeid(*object).name(),
+                static_cast<int>(object->m_isPassable), static_cast<int>(object->m_isNoTouch), events, save);
         }
         auto path = Mod::get()->getSaveDir() / fmt::format("dump-{}.csv", layer->m_level->m_levelID.value());
         (void)asp::fs::write(path, text);
