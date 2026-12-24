@@ -7,7 +7,8 @@ using macro::Input;
 namespace {
     saved_way::Way sample() {
         return {.level = 0xfedcba9876543210, .coins = true, .portals = true, .collected = 2, .reach = 9600, .percent = 74,
-            .inputs = {{40, 1, false, true}, {48, 1, false, false}, {60, 1, true, true}}};
+            .inputs = {{40, 1, false, true}, {48, 1, false, false}, {60, 1, true, true}},
+            .marks = {{32, 105.5f, 15}, {64, 210.25f, -30.5f}}};
     }
 }
 
@@ -27,6 +28,7 @@ TEST(saved_way_survives_writing_and_reading) {
     auto way = sample();
     CHECK(saved_way::parse(saved_way::serialize(way)) == way);
     way.inputs.clear();
+    way.marks.clear();
     CHECK(saved_way::parse(saved_way::serialize(way)) == way);
 }
 

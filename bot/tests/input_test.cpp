@@ -21,6 +21,18 @@ TEST(append_changes_without_change_adds_nothing) {
     CHECK(inputs.empty());
 }
 
+TEST(due_inputs_go_in_at_the_first_tick_that_reaches_them) {
+    std::vector<Input> inputs{{0, 1, false, true}, {6, 1, false, false}, {6, 3, false, true}, {12, 1, false, true}};
+    size_t next = 0;
+    auto held = macro::applyDue(inputs, next, 0, 0);
+    CHECK(held == buttons::JUMP && next == 1);
+    held = macro::applyDue(inputs, next, 4, held);
+    CHECK(held == buttons::JUMP && next == 1);
+    // A tick that steps over a frame still takes its inputs.
+    held = macro::applyDue(inputs, next, 8, held);
+    CHECK(held == buttons::RIGHT && next == 3);
+}
+
 TEST(next_of_same_button_skips_other_buttons) {
     std::vector<Input> inputs{{0, 1, false, true}, {4, 3, false, true}, {8, 1, true, true}, {12, 1, false, false}};
     CHECK(macro::nextOfSameButton(inputs, 0) == 3);

@@ -3,6 +3,7 @@
 #include "../core/buttons.hpp"
 #include "../core/classic_search.hpp"
 #include "../core/item_graph.hpp"
+#include "../core/saved_way.hpp"
 #include "../macro.hpp"
 #include "../practice_fix.hpp"
 #include "../solver.hpp"
@@ -89,8 +90,9 @@ namespace solver::detail {
         // Stopped halfway through replaying the saved way.
         bool stoppedReplaying = false;
         Clock::time_point savedAt;
-        // The saved way died early when replayed, so a shorter one may take its place.
-        bool savedBroken = false;
+        // Where the run that saved the way being replayed was, and how many of these have been passed.
+        std::vector<saved_way::Mark> marks;
+        size_t nextMark = 0;
         Phase phase = Phase::Search;
         Options options;
         bool coins = false;
