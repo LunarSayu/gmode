@@ -14,16 +14,6 @@ namespace solver::detail {
         // Checks that fail again within this many progress units (two seconds) fail for the same reason.
         constexpr unsigned SAME_SPOT = 960;
 
-        // The nodes from the level start to the running exploration.
-        std::vector<int> chain() {
-            std::vector<int> nodes;
-            for (int n = s.parent; n >= 0; n = s.nodes[n].parent) {
-                nodes.push_back(n);
-            }
-            std::ranges::reverse(nodes);
-            return nodes;
-        }
-
         void beginTrial(PlayLayer* layer) {
             // An input without a partner is a button held to the end: nothing to remove.
             size_t partner = macro::nextOfSameButton(s.polished, s.pair);
@@ -50,6 +40,16 @@ namespace solver::detail {
                 (!layer->m_gameState.m_isDualMode || practice_fix::sameMotion(layer->m_player2, cell.player2)) &&
                 sameCoins(cell.coins) && itemScore(layer) == cell.items && s.nextGate == cell.nextGate;
         }
+    }
+
+    void resumePolish(PlayLayer* layer) {
+        if (s.phase == Phase::Polish) {
+            s.polishDeadline = Clock::now() + POLISH_TIME;
+            beginTrial(layer);
+            return;
+        }
+        replayFrom(layer, s.polished, 0);
+        s.nextAnchor = 0;
     }
 
     void replayFrom(PlayLayer* layer, std::vector<macro::Input> inputs, unsigned frame) {
@@ -118,9 +118,10 @@ namespace solver::detail {
 
     void startPolish(PlayLayer* layer) {
         s.searchSeconds = secondsSince(s.started);
-        for (int n : chain()) {
+        s.foundFrame = layer->m_gameState.m_currentProgress;
+        s.found = classic::inputsTo(s.nodes, s.parent);
+        for (int n : classic::chain(s.nodes, s.parent)) {
             auto const& node = s.nodes[n];
-            s.found.insert(s.found.end(), node.inputs.begin(), node.inputs.end());
             // A platformer cell reached again by a shorter way no longer holds this node's state.
             if (auto const& cell = s.cells.at(node.cell); cell.node == n) {
                 s.anchors.push_back({node.frame, &cell});

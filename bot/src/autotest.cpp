@@ -36,6 +36,24 @@ namespace {
     std::map<std::string, double> profile;
     int resets = 0;
 
+    // "pause20" stops the search after 20 s and resumes it a little later.
+    int pauseAfter = 0;
+    std::optional<std::chrono::steady_clock::time_point> resumeAt;
+    constexpr auto PAUSE_LENGTH = std::chrono::seconds(5);
+
+    void pauseAndResume() {
+        if (pauseAfter > 0 && solver::active() && solver::progress().seconds >= pauseAfter) {
+            pauseAfter = 0;
+            resumeAt = std::chrono::steady_clock::now() + PAUSE_LENGTH;
+            log::info("autotest: stopping the search after {} attempts", solver::progress().attempts);
+            Loader::get()->queueInMainThread([] { solver::stop(); });
+        } else if (resumeAt && !solver::active() && std::chrono::steady_clock::now() >= *resumeAt) {
+            resumeAt.reset();
+            log::info("autotest: resuming the search, can resume {}", solver::canResume());
+            Loader::get()->queueInMainThread([] { solver::resume(options.timeLimit); });
+        }
+    }
+
     void timed(char const* name, auto&& call) {
         auto start = std::chrono::steady_clock::now();
         call();
@@ -248,6 +266,9 @@ class $modify(AutotestMenu, MenuLayer) {
         options.portals = text.unwrap().find("skip") == std::string::npos;
         playOnly = text.unwrap().find("play") != std::string::npos;
         options.timeLimit = numberAfter(text.unwrap(), "limit");
+        // Without "resume" a test searches from nothing, so that runs can be compared.
+        options.fromSaved = text.unwrap().find("resume") != std::string::npos;
+        pauseAfter = numberAfter(text.unwrap(), "pause");
         probe = text.unwrap().find("probe") != std::string::npos;
         dump = text.unwrap().find("dump") != std::string::npos;
         profiling = text.unwrap().find("profile") != std::string::npos;
@@ -296,7 +317,10 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void update(float dt) {
         GJBaseGameLayer::update(dt);
-        if (running && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
+        if (running) {
+            pauseAndResume();
+        }
+        if (running && !resumeAt && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
         }
         if (running && searchOnly && solver::outcome() == solver::Outcome::Solved) {

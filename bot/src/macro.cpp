@@ -8,23 +8,12 @@ using namespace geode::prelude;
 namespace {
     constexpr double FRAMERATE = 480.0;
 
-    std::string fileName(GJGameLevel* level) {
-        if (int id = level->m_levelID.value(); id > 0) {
-            return fmt::format("{}.gdr.json", id);
-        }
-        std::string name;
-        for (char c : std::string(level->m_levelName)) {
-            name += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
-        }
-        return fmt::format("local-{}.gdr.json", name);
-    }
-
     asp::fs::Path macrosDir() {
         return Mod::get()->getSaveDir() / "macros";
     }
 
     asp::fs::Path macroPath(GJGameLevel* level) {
-        return macrosDir() / fileName(level);
+        return macrosDir() / (macro::levelKey(level) + ".gdr.json");
     }
 }
 
@@ -84,4 +73,15 @@ Result<macro::Macro> macro::load(GJGameLevel* level) {
 
 bool macro::exists(GJGameLevel* level) {
     return asp::fs::exists(macroPath(level));
+}
+
+std::string macro::levelKey(GJGameLevel* level) {
+    if (int id = level->m_levelID.value(); id > 0) {
+        return fmt::format("{}", id);
+    }
+    std::string name;
+    for (char c : std::string(level->m_levelName)) {
+        name += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
+    }
+    return "local-" + name;
 }
