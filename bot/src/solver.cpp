@@ -310,6 +310,7 @@ void solver::start(Options options) {
         s.retry = classic::Retry{.script = way->inputs, .until = way->reach, .end = way->reach / DECISION};
         s.way = SAVED_WAY;
         s.marks = way->marks;
+        restoreConcessions(*way);
         // Once more: the check from the start, which paths are known to hold in, resets a level that has been reset
         // and made lean before.
         restartFromStart(layer);
