@@ -323,7 +323,8 @@ void solver::start(Options options) {
 }
 
 void solver::recheck(std::vector<macro::Input> inputs) {
-    start({.fromSaved = false});
+    // A search learns which portals have to be taken; these inputs know already.
+    start({.portals = false, .fromSaved = false});
     if (!s.active) {
         return;
     }

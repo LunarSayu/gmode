@@ -260,7 +260,7 @@ namespace {
     }
 
     void leftoversTick(PlayLayer* layer) {
-        if (bot::mode() != bot::Mode::Playing) {
+        if (bot::mode() != bot::Mode::Playing || leftovers == Leftovers::Search) {
             return;
         }
         unsigned progress = layer->m_gameState.m_currentProgress;
