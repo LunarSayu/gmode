@@ -2,6 +2,7 @@
 
 #include <Geode/Geode.hpp>
 
+#include <unordered_set>
 #include <vector>
 
 namespace solver::detail {
@@ -28,11 +29,11 @@ namespace solver::detail {
 
         struct Group {
             geode::Ref<cocos2d::CCArray> group;
-            // Holds the content that `group` does not have at the moment, the lean or the full one.
-            geode::Ref<cocos2d::CCArray> other;
+            // Holds the full content.
+            geode::Ref<cocos2d::CCArray> full;
         };
 
-        void swapContents();
+        void strip(cocos2d::CCArray* group, std::unordered_set<GameObject*> const& needed);
 
         PlayLayer* m_layer;
         std::vector<Object> m_objects;

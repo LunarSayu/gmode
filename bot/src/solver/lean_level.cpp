@@ -35,32 +35,62 @@ namespace solver::detail {
             }
         }
 
-        // The groups that have to stay whole: those that triggers move others around or towards, that teleports lead to,
-        // or whose objects a trigger does not treat alike.
-        std::unordered_set<int> wholeGroups(PlayLayer* layer) {
-            std::unordered_set<int> groups;
+        struct GroupUses {
+            // Every object counts.
+            std::unordered_set<int> whole;
+            // Only the main object counts, which others turn around or follow: the group parent, or the only object.
+            std::unordered_set<int> centers;
+        };
+
+        GroupUses groupUses(PlayLayer* layer) {
+            GroupUses uses;
             for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
                 auto* effect = typeinfo_cast<EffectGameObject*>(object);
                 if (!effect) {
                     continue;
                 }
-                groups.insert({effect->m_centerGroupID, effect->m_targetModCenterID, effect->m_rotationTargetID});
-                if (!treatsTargetsAlike(effect)) {
-                    groups.insert(effect->m_targetGroupID);
+                if (treatsTargetsAlike(effect)) {
+                    uses.centers.insert(effect->m_centerGroupID);
+                } else {
+                    uses.whole.insert({effect->m_targetGroupID, effect->m_centerGroupID, effect->m_targetModCenterID,
+                        effect->m_rotationTargetID});
+                    if (auto* rotate = typeinfo_cast<EnhancedTriggerObject*>(object)) {
+                        uses.whole.insert({rotate->m_minXID, rotate->m_minYID, rotate->m_maxXID, rotate->m_maxYID});
+                    }
                 }
-                // A remap can turn any group into a center.
+                // A remap can turn any group into any other.
                 if (auto* spawn = typeinfo_cast<SpawnTriggerGameObject*>(object)) {
                     for (auto const& remap : spawn->m_remapObjects) {
-                        groups.insert({remap.m_groupID, remap.m_oldGroupID, remap.m_chance});
+                        uses.whole.insert({remap.m_groupID, remap.m_oldGroupID, remap.m_chance});
                     }
                 }
             }
-            groups.erase(0);
-            return groups;
+            return uses;
         }
 
-        // Area effects keep lists of their own for groups with parents or linked objects.
-        std::unordered_set<GameObject*> areaObjects(PlayLayer* layer) {
+        // Adds what is missing for the centers to stay what they are. If several objects of a group shrank to one, that
+        // one would become its main object, so there a second one stays.
+        void addCenters(PlayLayer* layer, GroupUses const& uses, std::unordered_set<GameObject*>& needed) {
+            auto isNeeded = [&](GameObject* object) { return needed.contains(object); };
+            for (bool added = true; added;) {
+                added = false;
+                for (int id : uses.centers) {
+                    auto* group = id > 0 && !uses.whole.contains(id) ? layer->getGroup(id) : nullptr;
+                    if (!group) {
+                        continue;
+                    }
+                    CCArrayExt<GameObject*> objects(group);
+                    if (std::ranges::count_if(objects, isNeeded) == (objects.size() == 1 ? 0 : 1)) {
+                        needed.insert(*std::ranges::find_if_not(objects, isNeeded));
+                        added = true;
+                    }
+                }
+            }
+        }
+
+        // Area effects keep four lists of their own for a group with parents or linked objects: the single objects, the
+        // parents, and by parent what follows it. Returns all but the single objects.
+        std::unordered_set<GameObject*> linkedObjects(PlayLayer* layer) {
             std::unordered_set<GameObject*> objects;
             auto addAll = [&](CCObject* list) {
                 if (auto* array = typeinfo_cast<CCArray*>(list)) {
@@ -69,7 +99,10 @@ namespace solver::detail {
                     }
                 }
             };
-            for (auto* list : CCArrayExt<CCObject*>(layer->m_targetGroupsArray)) {
+            for (size_t i = 0; auto* list : CCArrayExt<CCObject*>(layer->m_targetGroupsArray)) {
+                if (i++ % 4 == 0) {
+                    continue;
+                }
                 addAll(list);
                 if (auto* byParent = typeinfo_cast<CCDictionary*>(list)) {
                     for (auto [parent, children] : CCDictionaryExt<int, CCObject*>(byParent)) {
@@ -80,7 +113,7 @@ namespace solver::detail {
             return objects;
         }
 
-        bool mattersToRuns(GameObject* object, std::unordered_set<int> const& whole, std::unordered_set<GameObject*> const& area) {
+        bool mattersToRuns(GameObject* object, std::unordered_set<int> const& whole, std::unordered_set<GameObject*> const& linked) {
             auto groups = groupsOf(object);
             switch (object->getType()) {
                 case GameObjectType::Solid:
@@ -89,7 +122,7 @@ namespace solver::detail {
                     return !groups.empty() || typeid(*object) != typeid(GameObject);
                 case GameObjectType::Decoration:
                     return !groups.empty() && (typeinfo_cast<EffectGameObject*>(object) || object->m_hasGroupParentsString ||
-                        area.contains(object) || std::ranges::any_of(groups, [&](int group) { return whole.contains(group); }));
+                        linked.contains(object) || std::ranges::any_of(groups, [&](int group) { return whole.contains(group); }));
                 default:
                     return true;
             }
@@ -134,48 +167,61 @@ namespace solver::detail {
     }
 
     LeanLevel::LeanLevel(PlayLayer* layer) : m_layer(layer) {
-        auto whole = wholeGroups(layer);
-        auto area = areaObjects(layer);
+        auto uses = groupUses(layer);
+        auto linked = linkedObjects(layer);
         std::unordered_set<GameObject*> needed;
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
-            if (mattersToRuns(object, whole, area)) {
+            if (mattersToRuns(object, uses.whole, linked)) {
                 needed.insert(object);
+            }
+        }
+        addCenters(layer, uses, needed);
+        for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+            if (needed.contains(object)) {
                 m_objects.push_back({object, changeCheck(object)});
             }
         }
         for (auto* groups : {&layer->m_groups, &layer->m_staticGroups, &layer->m_optimizedGroups}) {
             for (size_t id = 1; id < groups->size(); ++id) {
-                auto* group = (*groups)[id];
-                if (!group || whole.contains(static_cast<int>(id))) {
-                    continue;
+                if (!uses.whole.contains(static_cast<int>(id))) {
+                    strip((*groups)[id], needed);
                 }
-                auto* lean = CCArray::create();
-                for (auto* object : CCArrayExt<GameObject*>(group)) {
-                    if (needed.contains(object)) {
-                        lean->addObject(object);
-                    }
-                }
-                if (lean->count() < group->count()) {
-                    m_groups.push_back({group, lean});
-                }
+            }
+        }
+        // Made for the group with each combination of two options, which are in the millions of the key.
+        for (auto const& [key, place] : layer->m_targetGroups) {
+            if (place.first > 0 && !uses.whole.contains(key % 1000000)) {
+                strip(static_cast<CCArray*>(layer->m_targetGroupsArray->objectAtIndex(place.first - 1)), needed);
             }
         }
         std::ranges::copy_if(layer->m_dynamicSaveObjects, std::back_inserter(m_dynamicSaveObjects),
             [&](GameObject* object) { return needed.contains(object); });
-        swapContents();
+        std::swap(layer->m_dynamicSaveObjects, m_dynamicSaveObjects);
         log::info("solver: runs depend on {} of {} objects, {} groups are leaner", m_objects.size(), layer->m_objects->count(),
             m_groups.size());
     }
 
     LeanLevel::~LeanLevel() {
-        swapContents();
-    }
-
-    void LeanLevel::swapContents() {
-        for (auto& [group, other] : m_groups) {
-            std::swap(group->data, other->data);
+        for (auto& [group, full] : m_groups) {
+            std::swap(group->data, full->data);
         }
         std::swap(m_layer->m_dynamicSaveObjects, m_dynamicSaveObjects);
+    }
+
+    void LeanLevel::strip(CCArray* group, std::unordered_set<GameObject*> const& needed) {
+        if (!group) {
+            return;
+        }
+        Ref<CCArray> other = CCArray::create();
+        for (auto* object : CCArrayExt<GameObject*>(group)) {
+            if (needed.contains(object)) {
+                other->addObject(object);
+            }
+        }
+        if (other->count() < group->count()) {
+            std::swap(group->data, other->data);
+            m_groups.push_back({group, other});
+        }
     }
 
     void LeanLevel::respawn() {
