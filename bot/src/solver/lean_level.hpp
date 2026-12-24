@@ -20,6 +20,12 @@ namespace solver::detail {
         void respawn();
 
     private:
+        // An object that runs change or depend on, and whether it is not as a reset would leave it.
+        struct Object {
+            GameObject* object;
+            bool (*isChanged)(GameObject const*);
+        };
+
         struct Group {
             geode::Ref<cocos2d::CCArray> group;
             // Holds the content that `group` does not have at the moment, the lean or the full one.
@@ -29,8 +35,7 @@ namespace solver::detail {
         void swapContents();
 
         PlayLayer* m_layer;
-        // The objects that runs change or depend on.
-        geode::Ref<cocos2d::CCArray> m_objects = cocos2d::CCArray::create();
+        std::vector<Object> m_objects;
         std::vector<Group> m_groups;
         std::vector<GameObject*> m_dynamicSaveObjects;
     };

@@ -94,6 +94,43 @@ namespace solver::detail {
                     return true;
             }
         }
+
+        // Whether resetting a plain object would change anything a run depends on. It also puts back what only drawing
+        // uses. An activated object is one on the screen; the reset takes it off when the screen is elsewhere.
+        bool plainChanged(GameObject const* object) {
+            return object->m_isGroupDisabled || object->m_enabledGroupsCounter != 0 || object->m_isActivated ||
+                object->m_isDisabled || object->m_isDisabled2 ||
+                object->m_positionX != object->m_startPosition.x || object->m_positionY != object->m_startPosition.y ||
+                object->m_lastPosition.x != object->m_startPosition.x || object->m_lastPosition.y != object->m_startPosition.y ||
+                object->m_positionXOffset != 0 || object->m_positionYOffset != 0 ||
+                object->m_rotationXOffset != 0 || object->m_rotationYOffset != 0 ||
+                object->m_scaleXOffset != 0 || object->m_scaleYOffset != 0 ||
+                // The part of the offsets above that comes from area effects, and the step they were last applied in.
+                object->m_unk2A8 != 0 || object->m_unk2B0 != 0 || object->m_unk2BC != 0 || object->m_unk2C0 != 0 ||
+                object->m_unk4C8 != -1 ||
+                object->m_scaleX != object->m_startScaleX || object->m_scaleY != object->m_startScaleY ||
+                object->m_fRotationX != object->m_startRotationX || object->m_fRotationY != object->m_startRotationY;
+        }
+
+        // The same for triggers and other objects that can be activated.
+        bool enhancedChanged(GameObject const* plain) {
+            auto const* object = static_cast<EnhancedGameObject const*>(plain);
+            return plainChanged(plain) || object->m_activated || object->m_activatedByPlayer1 ||
+                object->m_activatedByPlayer2 || object->m_poweredOn || object->m_state != 0 || object->m_animateOnTrigger ||
+                // The steps in which its position was last saved, and in which it was last moved, rotated or scaled.
+                object->m_unk4C0 != -1 || object->m_unk4C4 != -1 || object->m_unk4CC != -1;
+        }
+
+        // Picks the check for an object. The classes that reset more than the two above are always reset.
+        bool (*changeCheck(GameObject* object))(GameObject const*) {
+            if (typeinfo_cast<RingObject*>(object) || typeinfo_cast<AnimatedGameObject*>(object) ||
+                typeinfo_cast<SpecialAnimGameObject*>(object) || typeinfo_cast<ParticleGameObject*>(object) ||
+                typeinfo_cast<LabelGameObject*>(object) || typeinfo_cast<SequenceTriggerGameObject*>(object) ||
+                typeinfo_cast<CheckpointGameObject*>(object)) {
+                return [](GameObject const*) { return true; };
+            }
+            return typeinfo_cast<EnhancedGameObject*>(object) ? enhancedChanged : plainChanged;
+        }
     }
 
     LeanLevel::LeanLevel(PlayLayer* layer) : m_layer(layer) {
@@ -103,7 +140,7 @@ namespace solver::detail {
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
             if (mattersToRuns(object, whole, area)) {
                 needed.insert(object);
-                m_objects->addObject(object);
+                m_objects.push_back({object, changeCheck(object)});
             }
         }
         for (auto* groups : {&layer->m_groups, &layer->m_staticGroups, &layer->m_optimizedGroups}) {
@@ -126,7 +163,7 @@ namespace solver::detail {
         std::ranges::copy_if(layer->m_dynamicSaveObjects, std::back_inserter(m_dynamicSaveObjects),
             [&](GameObject* object) { return needed.contains(object); });
         swapContents();
-        log::info("solver: runs depend on {} of {} objects, {} groups are leaner", m_objects->count(), layer->m_objects->count(),
+        log::info("solver: runs depend on {} of {} objects, {} groups are leaner", m_objects.size(), layer->m_objects->count(),
             m_groups.size());
     }
 
@@ -142,16 +179,20 @@ namespace solver::detail {
     }
 
     void LeanLevel::respawn() {
+        auto* changed = CCArray::create();
         // Resetting an object draws a new random variance for it, which area effects apply to its moves. The playback
         // does that only once, at the start.
         std::vector<short> variances;
-        for (auto* object : CCArrayExt<GameObject*>(m_objects)) {
-            variances.push_back(object->m_varianceIndex);
+        for (auto [object, isChanged] : m_objects) {
+            if (isChanged(object)) {
+                changed->addObject(object);
+                variances.push_back(object->m_varianceIndex);
+            }
         }
-        auto* all = std::exchange(m_layer->m_objects, m_objects.data());
+        auto* all = std::exchange(m_layer->m_objects, changed);
         m_layer->resetLevel();
         m_layer->m_objects = all;
-        for (size_t i = 0; auto* object : CCArrayExt<GameObject*>(m_objects)) {
+        for (size_t i = 0; auto* object : CCArrayExt<GameObject*>(changed)) {
             object->m_varianceIndex = variances[i++];
         }
     }
