@@ -8,7 +8,8 @@ namespace {
     saved_way::Way sample() {
         return {.level = 0xfedcba9876543210, .coins = true, .portals = true, .collected = 2, .reach = 9600, .percent = 74,
             .inputs = {{40, 1, false, true}, {48, 1, false, false}, {60, 1, true, true}},
-            .marks = {{32, 105.5f, 15}, {64, 210.25f, -30.5f}}};
+            .marks = {{32, 105.5f, 15}, {64, 210.25f, -30.5f}},
+            .required = 1, .droppedPortals = {{915, 225.5f}, {915, 45}}, .passableCoins = {{4005.25f, 135}}};
     }
 }
 
@@ -29,6 +30,8 @@ TEST(saved_way_survives_writing_and_reading) {
     CHECK(saved_way::parse(saved_way::serialize(way)) == way);
     way.inputs.clear();
     way.marks.clear();
+    way.droppedPortals.clear();
+    way.passableCoins.clear();
     CHECK(saved_way::parse(saved_way::serialize(way)) == way);
 }
 
@@ -38,6 +41,20 @@ TEST(saved_way_reads_windows_line_ends) {
         text.insert(at, 1, '\r');
     }
     CHECK(saved_way::parse(text) == sample());
+}
+
+TEST(saved_way_still_reads_files_without_concessions) {
+    auto way = saved_way::parse("gmode-way 2\n7 0 1 0 96 3 1 1\n40 1 0 1\n32 105.5 15\n");
+    CHECK(way && way->level == 7 && way->reach == 96 && way->inputs.size() == 1 && way->marks.size() == 1);
+    CHECK(way && way->required == -1 && way->droppedPortals.empty() && way->passableCoins.empty());
+}
+
+TEST(saved_way_names_objects_by_where_they_start) {
+    auto points = saved_way::parse(saved_way::serialize(sample()))->droppedPortals;
+    CHECK(saved_way::contains(points, 915, 225.5f));
+    CHECK(saved_way::contains(points, 915.25f, 45));
+    CHECK(!saved_way::contains(points, 915, 135));
+    CHECK(!saved_way::contains({}, 915, 45));
 }
 
 TEST(saved_way_rejects_damaged_files) {

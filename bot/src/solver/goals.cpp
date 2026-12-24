@@ -323,6 +323,39 @@ namespace solver::detail {
         return true;
     }
 
+    void noteConcessions(saved_way::Way& way) {
+        way.required = s.requiredCoins;
+        for (auto const& gate : s.gates) {
+            for (auto* portal : gate.dropped ? gate.portals : std::vector<GameObject*>{}) {
+                way.droppedPortals.push_back({portal->m_startPosition.x, portal->m_startPosition.y});
+            }
+        }
+        for (size_t i = 0; i < s.coinMisses.size(); ++i) {
+            if (s.coinMisses[i] >= COIN_PATIENCE) {
+                way.passableCoins.push_back({s.coinObjects[i]->m_startPosition.x, s.coinObjects[i]->m_startPosition.y});
+            }
+        }
+    }
+
+    void restoreConcessions(saved_way::Way const& way) {
+        auto in = [](std::vector<saved_way::Point> const& points, GameObject* object) {
+            return saved_way::contains(points, object->m_startPosition.x, object->m_startPosition.y);
+        };
+        for (auto& gate : s.gates) {
+            gate.dropped = std::ranges::any_of(gate.portals, [&](GameObject* portal) { return in(way.droppedPortals, portal); });
+        }
+        for (size_t i = 0; i < s.coinMisses.size(); ++i) {
+            if (in(way.passableCoins, s.coinObjects[i])) {
+                s.coinMisses[i] = COIN_PATIENCE;
+            }
+        }
+        if (s.coins && way.required >= 0) {
+            s.requiredCoins = std::min(s.requiredCoins, way.required);
+        }
+        log::info("solver: as when the way was saved, {} portals of dropped gates, {} passable coins, {} coins required",
+            way.droppedPortals.size(), way.passableCoins.size(), s.requiredCoins);
+    }
+
     void findBounds(PlayLayer* layer) {
         s.columns.clear();
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
