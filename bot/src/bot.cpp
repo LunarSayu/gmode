@@ -1,6 +1,7 @@
 #include "bot.hpp"
 #include "core/buttons.hpp"
 #include "macro.hpp"
+#include "practice_fix.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
@@ -155,6 +156,11 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 };
 
 class $modify(BotPlayLayer, PlayLayer) {
+    struct Fields {
+        // Both players as the first reset of the level left them.
+        std::optional<std::array<practice_fix::Snapshot, 2>> freshPlayers;
+    };
+
     void resetLevel() {
         if (s.mode != Mode::Idle) {
             // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
@@ -163,6 +169,15 @@ class $modify(BotPlayLayer, PlayLayer) {
             }
         }
         PlayLayer::resetLevel();
+        // A reset leaves much of what the last attempt did to the players: slopes, jumps, where they were a tick ago. A run
+        // would start turned differently for it, so under the bot every run starts as the first one did.
+        auto& fresh = m_fields->freshPlayers;
+        if (!fresh) {
+            fresh = {practice_fix::capture(m_player1), practice_fix::capture(m_player2)};
+        } else if (s.mode != Mode::Idle || solver::active()) {
+            practice_fix::apply(m_player1, (*fresh)[0]);
+            practice_fix::apply(m_player2, (*fresh)[1]);
+        }
         if (s.mode == Mode::Recording) {
             s.macro.inputs.clear();
         }
