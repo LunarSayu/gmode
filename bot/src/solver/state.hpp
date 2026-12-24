@@ -142,6 +142,8 @@ namespace solver::detail {
         std::optional<classic::Steering> steering;
         size_t nextScripted = 0;
         size_t fineCells = 0;
+        // Most checkpoints to hold, known once they have filled the memory meant for them.
+        size_t checkpointLimit = 0;
         size_t fineForgottenAt = 0;
         int divergedRetries = 0;
         std::string way = "plain";

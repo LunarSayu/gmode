@@ -1,8 +1,10 @@
 #include "classic.hpp"
 #include "goals.hpp"
 #include "respawn.hpp"
+#include "../memory.hpp"
 
 #include <cmath>
+#include <span>
 
 using namespace geode::prelude;
 
@@ -22,6 +24,8 @@ namespace solver::detail {
         // Likewise for each step of the item counters the coins need.
         constexpr double ITEM_BONUS = 3;
         constexpr int LOG_EVERY = 500;
+        // On a huge level the checkpoints of a long search took 5 GB. The game may take this part of the memory.
+        constexpr size_t MEMORY_SHARE = 4;
 
         int kindOf(PlayLayer* layer, PlayerObject* p) {
             int kind = layer->m_gameState.m_isDualMode;
@@ -123,6 +127,37 @@ namespace solver::detail {
             }
         }
 
+        // Drops the half of the checkpoints least likely to be picked.
+        void saveMemory() {
+            if (!s.checkpointLimit && memory::used() < memory::installed() / MEMORY_SHARE) {
+                return;
+            }
+            std::vector<Cell*> held;
+            for (auto& [key, cell] : s.cells) {
+                if (cell.checkpoint) {
+                    held.push_back(&cell);
+                }
+            }
+            if (!s.checkpointLimit) {
+                s.checkpointLimit = held.size();
+            }
+            if (held.size() < s.checkpointLimit) {
+                return;
+            }
+            auto half = held.begin() + static_cast<ptrdiff_t>(held.size() / 2);
+            std::ranges::nth_element(held, half, {}, [](Cell const* cell) {
+                return classic::pickWeight(static_cast<double>(behindFront(*cell)), cell->visits);
+            });
+            size_t dropped = 0;
+            for (auto* cell : std::span(held.begin(), half)) {
+                if (!classic::isMilestone(s.nodes, cell->node)) {
+                    releaseCheckpoint(*cell);
+                    ++dropped;
+                }
+            }
+            log::info("solver: {} MB in use, dropped {} of {} checkpoints", memory::used() >> 20, dropped, held.size());
+        }
+
         // Cells are taken while holding too, so long holds (dash orbs) can be found in pieces.
         void addCell(PlayLayer* layer, uint64_t key, size_t k, int coins, bool fine) {
             auto* checkpoint = layer->createCheckpoint();
@@ -188,6 +223,7 @@ namespace solver::detail {
             }
             if (s.attempts % LOG_EVERY == 0) {
                 logProgress();
+                saveMemory();
             }
         }
     }

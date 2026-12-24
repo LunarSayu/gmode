@@ -1,6 +1,7 @@
 #include "bot.hpp"
 #include "core/buttons.hpp"
 #include "macro.hpp"
+#include "memory.hpp"
 #include "practice_fix.hpp"
 #include "solver.hpp"
 
@@ -8,8 +9,6 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
-
-#include <Psapi.h>
 
 using namespace geode::prelude;
 using bot::Mode;
@@ -47,10 +46,8 @@ namespace {
         if (s.noteTime < NOTE_EVERY) {
             return;
         }
-        PROCESS_MEMORY_COUNTERS_EX memory{};
-        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
         log::info("playback at progress {}: {:.0f} frames per second, {} MB of memory", progress, s.noteFrames / s.noteTime,
-            memory.PrivateUsage >> 20);
+            memory::used() >> 20);
         s.noteTime = 0;
         s.noteFrames = 0;
     }

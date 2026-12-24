@@ -9,6 +9,8 @@ namespace solver::detail {
         // switches spam waves.
         constexpr std::array<double, 4> SWITCH_CHANCES{0.01, 0.03, 0.1, 0.3};
 
+        std::vector<CheckpointObject*> unused;
+
         void beginExploration(int parent, size_t base) {
             s.parent = parent;
             s.base = base;
@@ -83,10 +85,16 @@ namespace solver::detail {
     void releaseCells() {
         for (auto& [key, cell] : s.cells) {
             if (cell.checkpoint) {
-                cell.checkpoint->release();
+                unused.push_back(cell.checkpoint);
             }
         }
         s.cells.clear();
         s.lean = nullptr;
+    }
+
+    void freeCheckpoints(Clock::duration time) {
+        for (auto started = Clock::now(); !unused.empty() && Clock::now() - started < time; unused.pop_back()) {
+            unused.back()->release();
+        }
     }
 }

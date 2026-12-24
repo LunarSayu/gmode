@@ -70,6 +70,17 @@ TEST(kept_nodes_include_the_way_to_them) {
     CHECK((classic::withAncestors(nodes, {3}) == std::vector<bool>{true, false, false, true}));
 }
 
+TEST(milestones_are_the_first_cells_of_each_stretch) {
+    std::vector<classic::Node> nodes{{-1, 0, 0, 0, {}}, {0, 30, 120, 0, {}}, {1, 60, 240, 0, {}}, {2, 90, 360, 0, {}}, {3, 210, 840, 0, {}}};
+    std::vector<int> found;
+    for (int i = 0; i < 5; ++i) {
+        if (classic::isMilestone(nodes, i)) {
+            found.push_back(i);
+        }
+    }
+    CHECK((found == std::vector<int>{0, 2, 4}));
+}
+
 TEST(retry_replays_the_run_from_a_usable_node) {
     auto nodes = path();
     std::vector<Input> last{{.frame = 125 * DECISION, .down = true}};

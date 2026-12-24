@@ -24,6 +24,8 @@ namespace {
     // Simulation time per rendered frame. Showing a frame takes several ms whatever is on it, and during the search
     // only the menu is: 18 fps are enough for that.
     constexpr auto FRAME_BUDGET = std::chrono::milliseconds(50);
+    // Part of a frame of the playback that goes to freeing what the search held.
+    constexpr auto FREE_BUDGET = std::chrono::milliseconds(3);
     constexpr float TICK = 1.f / 240.f;
     // How often a long search saves its best way, in case the game crashes.
     constexpr double SAVE_EVERY = 60;
@@ -50,6 +52,8 @@ namespace {
     // Frees what a search holds, stopped or not.
     void discard() {
         releaseCells();
+        // They point into the level.
+        freeCheckpoints(Clock::duration::max());
         s = State{};
     }
 
@@ -424,6 +428,7 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
     // Instead of one frame, simulate as many single ticks as fit into the frame budget.
     void update(float dt) {
         if (!isSearching(this)) {
+            freeCheckpoints(FREE_BUDGET);
             GJBaseGameLayer::update(dt);
             return;
         }

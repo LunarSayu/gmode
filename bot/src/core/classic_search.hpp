@@ -106,6 +106,14 @@ namespace classic {
         return keep;
     }
 
+    // When memory runs short one cell in so many decisions stays along every way, for deep runs to be retried from.
+    inline constexpr size_t MILESTONE_STEP = 50;
+
+    inline bool isMilestone(std::vector<Node> const& nodes, int node) {
+        int parent = nodes[node].parent;
+        return parent < 0 || nodes[node].decision / MILESTONE_STEP != nodes[parent].decision / MILESTONE_STEP;
+    }
+
     // Whether the front stands still.
     class Stall {
     public:
