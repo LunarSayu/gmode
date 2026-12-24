@@ -220,6 +220,17 @@ namespace {
         });
     }
 
+    // Main levels keep secret coins, online ones user coins, pending until the creator's coins are verified.
+    int savedCoins(GJGameLevel* level) {
+        auto* stats = GameStatsManager::sharedState();
+        int count = 0;
+        for (int coin = 1; coin <= 3; ++coin) {
+            auto const* key = level->getCoinKey(coin);
+            count += stats->hasSecretCoin(key) || stats->hasUserCoin(key) || stats->hasPendingUserCoin(key);
+        }
+        return count;
+    }
+
     int countCoins(GJBaseGameLayer* layer) {
         int count = 0;
         for (auto [id, object] : CCDictionaryExt<int, GameObject*>(layer->m_collectedItems)) {
@@ -364,7 +375,7 @@ class $modify(AutotestPlay, PlayLayer) {
         PlayLayer::levelComplete();
         log::info("autotest: completed, portal events {}, collected items coins {}; saved normal {}%, saved coins {}",
             portalEvents, collected,
-            m_level->m_normalPercent.value(), GameStatsManager::sharedState()->getCollectedCoinsForLevel(m_level));
+            m_level->m_normalPercent.value(), savedCoins(m_level));
         if (running) {
             endTest("level completed");
         }
