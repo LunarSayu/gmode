@@ -333,3 +333,40 @@ TEST(platformer_archive_prefers_cells_reached_sooner) {
     }
     CHECK(soon >= 14);
 }
+
+TEST(platformer_ride_holds_still_on_what_moves) {
+    std::mt19937_64 random{1};
+    int rides = 0;
+    int still = 0;
+    int decisions = 0;
+    for (int run = 0; run < 100; ++run) {
+        platformer::Ride ride;
+        CHECK(!ride.next(false, random));
+        for (int i = 0; i < 100; ++i) {
+            auto held = ride.next(true, random);
+            if (!held) {
+                break;
+            }
+            rides += i == 0;
+            ++decisions;
+            still += !(*held & (buttons::LEFT | buttons::RIGHT));
+            CHECK((*held & (buttons::LEFT | buttons::RIGHT)) != (buttons::LEFT | buttons::RIGHT));
+        }
+    }
+    CHECK(rides > 60 && rides < 100);
+    CHECK(still > decisions * 0.8);
+}
+
+TEST(platformer_ride_ends_after_stepping_off) {
+    std::mt19937_64 random{3};
+    platformer::Ride ride;
+    while (!ride.next(true, random)) {
+        ride = {};
+    }
+    int after = 0;
+    while (after <= platformer::Ride::GRACE && ride.next(false, random)) {
+        ++after;
+    }
+    CHECK(after <= platformer::Ride::GRACE);
+    CHECK(!ride.next(false, random));
+}
