@@ -19,7 +19,7 @@ namespace {
     // After a hitch the level goes on slower instead of catching up.
     constexpr float MAX_FRAME = 0.1f;
 
-    // How often a playback notes the frame rate and the memory: both have broken one before.
+    // How often a playback notes the frame rate and the memory. One right after a long search ran at a few frames per second.
     constexpr float NOTE_EVERY = 10;
 
     struct State {
@@ -194,7 +194,7 @@ class $modify(BotPlayLayer, PlayLayer) {
     // Under the bot every run starts as the first one does. By itself a reset keeps much of what the last attempt did to
     // the players, like slopes, jumps and where they were a tick ago, and a clock that runs on over all attempts. The
     // game asks that clock whether, say, 0.05 s have passed since a landing. That is exactly 12 ticks, so rounding
-    // decides, and it falls differently with every start time.
+    // may decide.
     void resetLevel() {
         bool underBot = s.mode != Mode::Idle || solver::active();
         // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
