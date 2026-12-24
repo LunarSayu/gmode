@@ -39,6 +39,10 @@ namespace {
     // "slow300" draws out every frame of the playback to that many milliseconds, like a busy computer.
     int slowFrame = 0;
 
+    // "clocks10" rechecks the saved macro ten times, with the clock that runs on over all attempts set further each time.
+    int clocksLeft = 0;
+    constexpr double CLOCK_STEP = 101.7;
+
     // "leftovers12000 limit60" plays the saved macro up to that progress, searches for a minute and plays it again, to find
     // what a search leaves behind in the level.
     unsigned leftoversUntil = 0;
@@ -359,6 +363,8 @@ class $modify(AutotestMenu, MenuLayer) {
         profiling = text.unwrap().find("profile") != std::string::npos;
         tracing = text.unwrap().find("trace") != std::string::npos;
         leftoversUntil = numberAfter(text.unwrap(), "leftovers");
+        clocksLeft = numberAfter(text.unwrap(), "clocks");
+        recheck = recheck || clocksLeft > 0;
         slowFrame = numberAfter(text.unwrap(), "slow");
         searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
@@ -391,6 +397,9 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
         ++probeTicks;
+        if (clocksLeft > 0 && solver::active() && m_gameState.m_currentProgress <= 2) {
+            m_gameState.m_totalTime = clocksLeft * CLOCK_STEP;
+        }
         if (leftoversUntil && running) {
             leftoversTick(PlayLayer::get());
         } else if (tracing && running) {
@@ -416,6 +425,13 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         GJBaseGameLayer::update(dt);
         if (running) {
             pauseAndResume();
+        }
+        if (running && clocksLeft > 0 && solver::outcome() == solver::Outcome::Solved) {
+            log::info("autotest: rechecked with the clock at {:.1f} s", clocksLeft * CLOCK_STEP);
+            bot::stop();
+            wasPlaying = false;
+            --clocksLeft > 0 ? recheckMacro() : endTest("rechecks done");
+            return;
         }
         if (running && leftovers == Leftovers::Search && !solver::active()) {
             if (solver::outcome() == solver::Outcome::GaveUp) {
