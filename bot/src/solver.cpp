@@ -411,7 +411,11 @@ class $modify(SolverPlayLayer, PlayLayer) {
         if (!s.active || s.phase == Phase::Verify) {
             PlayLayer::updateVisibility(dt);
         } else {
+            // This finds out which part of the level is on the screen, which resets look at, and lists every object in it,
+            // which only drawing does. Without sections there is nothing to list.
+            auto sections = std::exchange(m_sections, {});
             preUpdateVisibility(dt);
+            m_sections = std::move(sections);
         }
     }
 
