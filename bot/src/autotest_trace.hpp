@@ -4,20 +4,21 @@
 
 #include <Geode/Geode.hpp>
 
+#include <bit>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
 // Records the player and the objects around it at every tick of the final check, compares the playback with that and
-// logs where each value differs first.
+// logs where values differ.
 namespace autotest {
     class Trace {
     public:
         void check(PlayLayer* layer) {
             if (layer->m_gameState.m_currentProgress <= 2) {
                 m_ticks.clear();
-                m_reported.clear();
+                m_differences.clear();
+                m_reports = 0;
             }
             if (layer->m_gameState.m_currentProgress <= LAST_PROGRESS) {
                 m_ticks.insert_or_assign(layer->m_gameState.m_currentProgress, capture(layer));
@@ -27,7 +28,7 @@ namespace autotest {
         void play(PlayLayer* layer) {
             m_progress = layer->m_gameState.m_currentProgress;
             auto expected = m_ticks.find(m_progress);
-            if (expected == m_ticks.end() || m_reported.size() >= MAX_REPORTS) {
+            if (expected == m_ticks.end() || m_reports >= MAX_REPORTS) {
                 return;
             }
             auto const& a = expected->second;
@@ -51,7 +52,7 @@ namespace autotest {
         }
 
     private:
-        static constexpr size_t MAX_REPORTS = 200;
+        static constexpr size_t MAX_REPORTS = 1000;
         // A tick takes about ten kilobytes.
         static constexpr unsigned LAST_PROGRESS = 60000;
         static constexpr double NEAR_PLAYER = 150;
@@ -96,16 +97,23 @@ namespace autotest {
             return tick;
         }
 
+        // The first, second, fourth, eighth... difference of a value: enough to see whether it goes away.
+        bool isNews(std::string const& value) {
+            bool news = std::has_single_bit(++m_differences[value]);
+            m_reports += news;
+            return news;
+        }
+
         template <class T>
         void compare(std::string const& owner, char const* name, T const& a, T const& b) {
             if constexpr (std::is_arithmetic_v<T>) {
-                if (a != b && m_reported.insert(owner + name).second) {
+                if (a != b && isNews(owner + name)) {
                     geode::log::info("trace: progress {}: {} {}: check {}, playback {}", m_progress, owner, name, a, b);
                 }
             } else if constexpr (std::is_same_v<T, cocos2d::CCPoint>) {
                 compare(owner + " " + name, "x", a.x, b.x);
                 compare(owner + " " + name, "y", a.y, b.y);
-            } else if (std::memcmp(&a, &b, sizeof(T)) != 0 && m_reported.insert(owner + name).second) {
+            } else if (std::memcmp(&a, &b, sizeof(T)) != 0 && isNews(owner + name)) {
                 geode::log::info("trace: progress {}: {} {} differs", m_progress, owner, name);
             }
         }
@@ -127,7 +135,8 @@ namespace autotest {
 
         std::map<unsigned, Tick> m_ticks;
         std::vector<GameObject*> m_solid;
-        std::set<std::string> m_reported;
+        std::map<std::string, unsigned> m_differences;
+        size_t m_reports = 0;
         unsigned m_progress = 0;
     };
 }

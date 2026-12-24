@@ -36,6 +36,8 @@ namespace {
     // With "trace", compares the playback with the final check.
     bool tracing = false;
     autotest::Trace trace;
+    // "slow300" draws out every frame of the playback to that many milliseconds, like a busy computer.
+    int slowFrame = 0;
 
     // "leftovers12000 limit60" plays the saved macro up to that progress, searches for a minute and plays it again, to find
     // what a search leaves behind in the level.
@@ -357,6 +359,7 @@ class $modify(AutotestMenu, MenuLayer) {
         profiling = text.unwrap().find("profile") != std::string::npos;
         tracing = text.unwrap().find("trace") != std::string::npos;
         leftoversUntil = numberAfter(text.unwrap(), "leftovers");
+        slowFrame = numberAfter(text.unwrap(), "slow");
         searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
@@ -427,6 +430,9 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         }
         // The playback stops only by dying: levelComplete ends the test itself.
         bool playing = bot::mode() == bot::Mode::Playing;
+        if (playing && slowFrame > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(slowFrame));
+        }
         if (running && wasPlaying && !playing) {
             endTest("playback died");
         }

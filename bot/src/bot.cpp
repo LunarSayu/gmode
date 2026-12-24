@@ -9,6 +9,8 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
+#include <Psapi.h>
+
 using namespace geode::prelude;
 using bot::Mode;
 
@@ -17,12 +19,18 @@ namespace {
     // After a hitch the level goes on slower instead of catching up.
     constexpr float MAX_FRAME = 0.1f;
 
+    // How often a playback notes the frame rate and the memory: both have broken one before.
+    constexpr float NOTE_EVERY = 10;
+
     struct State {
         Mode mode = Mode::Idle;
         macro::Macro macro;
         size_t next = 0;
         // Playback time not simulated yet.
         float time = 0;
+        // Seconds and frames since the last note.
+        float noteTime = 0;
+        int noteFrames = 0;
         bool injecting = false;
         std::string status;
     };
@@ -31,6 +39,20 @@ namespace {
 
     bool isActive(GJBaseGameLayer* layer) {
         return s.mode != Mode::Idle && layer == PlayLayer::get();
+    }
+
+    void notePerformance(float dt, unsigned progress) {
+        s.noteTime += dt;
+        ++s.noteFrames;
+        if (s.noteTime < NOTE_EVERY) {
+            return;
+        }
+        PROCESS_MEMORY_COUNTERS_EX memory{};
+        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+        log::info("playback at progress {}: {:.0f} frames per second, {} MB of memory", progress, s.noteFrames / s.noteTime,
+            memory.PrivateUsage >> 20);
+        s.noteTime = 0;
+        s.noteFrames = 0;
     }
 
     PlayLayer* levelOrComplain() {
@@ -81,6 +103,8 @@ void bot::play() {
     s.macro = std::move(loaded).unwrap();
     s.mode = Mode::Playing;
     s.time = 0;
+    s.noteTime = 0;
+    s.noteFrames = 0;
     s.status = fmt::format("Воспроизведение: {} нажатий.", s.macro.inputs.size());
     level->resetLevelFromStart();
 }
@@ -129,6 +153,7 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
             GJBaseGameLayer::update(dt);
             return;
         }
+        notePerformance(dt, m_gameState.m_currentProgress);
         s.time += std::min(dt, MAX_FRAME);
         while (s.time >= TICK && isActive(this)) {
             s.time -= TICK;
