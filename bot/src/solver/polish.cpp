@@ -22,7 +22,7 @@ namespace solver::detail {
             }
             if (s.pair >= s.polished.size() || Clock::now() > s.polishDeadline) {
                 log::info("solver polish removed {} of {} inputs", s.found.size() - s.polished.size(), s.found.size());
-                s.phase = Phase::Verify;
+                s.phase = Phase::Check;
                 replayFrom(layer, s.polished, 0);
                 return;
             }

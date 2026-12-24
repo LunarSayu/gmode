@@ -143,11 +143,16 @@ namespace {
                     rejectTrial(layer);
                 }
                 break;
+            case Phase::Check:
             case Phase::Verify:
-                if (success) {
+                if (success && s.phase == Phase::Check) {
+                    s.phase = Phase::Verify;
+                    replayFrom(layer, s.polished, 0);
+                } else if (success) {
                     playFound(layer, s.polished);
                 } else if (unsigned frame = layer->m_gameState.m_currentProgress; repair(frame)) {
                     log::info("solver: polished inputs failed at {:.0f}%, putting {} removals back", layer->getCurrentPercent(), s.repairBatch);
+                    s.phase = Phase::Check;
                     replayFrom(layer, s.polished, 0);
                 } else {
                     log::info("solver: even the found inputs failed from the start at {:.0f}%, playing them anyway", layer->getCurrentPercent());
@@ -185,7 +190,7 @@ namespace {
                 s.polished.size()));
             return;
         }
-        if (s.phase == Phase::Verify) {
+        if (s.phase == Phase::Check || s.phase == Phase::Verify) {
             bot::setStatus(fmt::format("Проверяю путь с начала: {}%", percent));
             return;
         }

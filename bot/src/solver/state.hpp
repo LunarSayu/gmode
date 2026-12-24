@@ -70,7 +70,9 @@ namespace solver::detail {
         }
     };
 
-    enum class Phase { Search, Polish, Verify };
+    // Check replays the polished path from the start the fast way of the search and repairs it. Verify is the last
+    // replay, under the conditions of the playback.
+    enum class Phase { Search, Polish, Check, Verify };
 
     // A checkpoint on the found path. It stops being valid once a removed input changes the path before it.
     struct Anchor {
