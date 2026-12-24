@@ -25,7 +25,6 @@ namespace {
     // only the menu is: 18 fps are enough for that.
     constexpr auto FRAME_BUDGET = std::chrono::milliseconds(50);
     constexpr float TICK = 1.f / 240.f;
-    constexpr float WORLD_SIZE = 1e6f;
     // How often a long search saves its best way, in case the game crashes.
     constexpr double SAVE_EVERY = 60;
     // Names the run that replays a saved way.
@@ -37,10 +36,11 @@ namespace {
         return s.active && layer == PlayLayer::get();
     }
 
-    void restoreVolume() {
+    void restoreSettings() {
         auto* engine = FMODAudioEngine::sharedEngine();
         engine->setBackgroundMusicVolume(s.musicVolume);
         engine->setEffectsVolume(s.sfxVolume);
+        CCApplication::sharedApplication()->toggleVerticalSync(s.verticalSync);
     }
 
     bool replayingSaved(PlayLayer* layer) {
@@ -66,12 +66,12 @@ namespace {
         } else {
             saveWay(layer);
             s.stoppedReplaying = replayingSaved(layer);
-            // The player may play on: the first respawn after resuming has to reset every object again.
-            s.changingObjects = nullptr;
+            // The player may play on.
+            s.lean = nullptr;
             s.stoppedAt = Clock::now();
         }
         layer->removeAllCheckpoints();
-        restoreVolume();
+        restoreSettings();
         if (layer->m_isPracticeMode) {
             layer->togglePracticeMode(false);
         }
@@ -212,6 +212,10 @@ namespace {
         s.sfxVolume = engine->m_sfxVolume;
         engine->setBackgroundMusicVolume(0);
         engine->setEffectsVolume(0);
+        // Waiting for the screen took a sixth of the search.
+        auto* application = CCApplication::sharedApplication();
+        s.verticalSync = application->getVerticalSyncEnabled();
+        application->toggleVerticalSync(false);
         if (!layer->m_isPracticeMode) {
             layer->togglePracticeMode(true);
         }
@@ -332,21 +336,6 @@ int solver::savedPercent(Options options) {
 }
 
 class $modify(SolverBaseLayer, GJBaseGameLayer) {
-    // An object that effects have thrown out of the world would crash the game, which keeps a list per 100 units.
-    void updateObjectSection(GameObject* object) {
-        if (isSearching(this)) {
-            auto position = object->getRealPosition();
-            if (!(std::abs(position.x) < WORLD_SIZE && std::abs(position.y) < WORLD_SIZE)) {
-                log::warn("solver: object {} (groups {}) left the world at {},{}, putting it back", object->m_objectID,
-                    object->m_groupCount, position.x, position.y);
-                object->resetObject();
-                return;
-            }
-        }
-        GJBaseGameLayer::updateObjectSection(object);
-    }
-
-
     void handleButton(bool down, int button, bool isPlayer1) {
         if (isSearching(this) && !s.injecting) {
             return;
@@ -422,7 +411,11 @@ class $modify(SolverPlayLayer, PlayLayer) {
         if (!s.active || s.phase == Phase::Verify) {
             PlayLayer::updateVisibility(dt);
         } else {
+            // This finds out which part of the level is on the screen, which resets look at, and lists every object in it,
+            // which only drawing does. Without sections there is nothing to list.
+            auto sections = std::exchange(m_sections, {});
             preUpdateVisibility(dt);
+            m_sections = std::move(sections);
         }
     }
 
@@ -493,7 +486,7 @@ class $modify(SolverPlayLayer, PlayLayer) {
     void onQuit() {
         if (s.active) {
             saveWay(this);
-            restoreVolume();
+            restoreSettings();
             lastOutcome = Outcome::Stopped;
         }
         discard();
