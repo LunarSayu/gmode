@@ -1,4 +1,5 @@
 #include "saved.hpp"
+#include "goals.hpp"
 
 #include <asp/fs/fs.hpp>
 
@@ -47,6 +48,7 @@ namespace solver::detail {
         // The way to the cell that got furthest with the most coins, or the finished one.
         saved_way::Way bestWay(PlayLayer* layer) {
             saved_way::Way way{.level = *cache.level, .coins = s.coins, .portals = s.portals};
+            noteConcessions(way);
             if (s.phase != Phase::Search) {
                 way.collected = s.coins ? s.requiredCoins : 0;
                 way.reach = s.foundFrame;

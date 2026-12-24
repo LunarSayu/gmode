@@ -25,6 +25,10 @@ namespace solver::detail {
     // long and would count as the furthest ones.
     bool outsideLevel(PlayLayer* layer);
 
+    // Notes in a way what the search has given up on, and gives up on the same again before the way is replayed.
+    void noteConcessions(saved_way::Way& way);
+    void restoreConcessions(saved_way::Way const& way);
+
     void findGates(PlayLayer* layer);
     void checkGates(PlayLayer* layer);
 

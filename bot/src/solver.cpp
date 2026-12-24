@@ -293,6 +293,9 @@ void solver::start(Options options) {
         .portals = options.portals && !layer->m_isPlatformer,
         .started = Clock::now(),
     };
+    takeOver(layer);
+    restartFromStart(layer);
+    // Coins, bounds and gates are measured from the level start, wherever the player has been before.
     findCoins(layer);
     findBounds(layer);
     s.requiredCoins = std::min(s.requiredCoins, static_cast<int>(s.coinObjects.size()));
@@ -303,14 +306,13 @@ void solver::start(Options options) {
     log::info("solver started on {} ({}): coins {} ({} of {} coin objects), {} portal gates",
         std::string(layer->m_level->m_levelName), layer->m_level->m_levelID.value(), s.coins, s.requiredCoins,
         s.coinObjects.size(), s.gates.size());
-    takeOver(layer);
-    restartFromStart(layer);
     // The way of an earlier search is replayed like a run to try again, which takes cells along it.
     if (auto const* way = options.fromSaved ? savedWay(layer, s.coins, s.portals) : nullptr) {
         log::info("solver: replaying the saved way to {}%, {} inputs", way->percent, way->inputs.size());
         s.retry = classic::Retry{.script = way->inputs, .until = way->reach, .end = way->reach / DECISION};
         s.way = SAVED_WAY;
         s.marks = way->marks;
+        restoreConcessions(*way);
         // Once more: the check from the start, which paths are known to hold in, resets a level that has been reset
         // and made lean before.
         restartFromStart(layer);
