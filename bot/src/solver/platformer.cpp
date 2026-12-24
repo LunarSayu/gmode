@@ -115,6 +115,10 @@ namespace solver::detail {
             double turnChance = TURN_CHANCES[1];
             bool useMoves = true;
             platformer::Moves moves;
+            // The ground stood on at the last decision and where it was, to tell when it moves.
+            GameObject* under = nullptr;
+            CCPoint underAt;
+            platformer::Ride ride;
             Clock::time_point reported = Clock::now();
             // Deaths since the last report, by object and place.
             std::map<std::string, int> deaths;
@@ -363,6 +367,16 @@ namespace solver::detail {
             return search.waitedDecisions * (DECISION / 2) <= s.ticks * WAIT_SHARE;
         }
 
+        // Whether the player stands on something that has moved since the last decision.
+        bool carried(PlayerObject* player) {
+            auto* ground = player->m_isOnGround ? player->m_lastGroundObject : nullptr;
+            CCPoint at = ground ? ground->getRealPosition() : CCPoint{};
+            bool moved = ground && ground == search.under && ccpDistance(at, search.underAt) > 0.01f;
+            search.under = ground;
+            search.underAt = at;
+            return moved;
+        }
+
         void startWaiting(PlayLayer* layer, size_t k, int waitedBefore) {
             ++search.waits;
             search.waiting = true;
@@ -563,6 +577,15 @@ namespace solver::detail {
         }
         s.lastDecision = k;
         auto* player = layer->m_player1;
+        std::optional<buttons::Mask> riding;
+        if (!search.waiting) {
+            riding = search.ride.next(carried(player), s.random);
+        }
+        // Riding is neither wandering nor standing idle.
+        if (riding) {
+            search.runNearedAt = k;
+            s.idle = 0;
+        }
         if (player->m_isOnGround) {
             search.ground = player->m_position.y;
             search.highestGround = std::max(search.highestGround, search.ground);
@@ -642,6 +665,7 @@ namespace solver::detail {
             }
         }
         s.want = search.waiting ? 0
+            : riding ? *riding
             : search.useMoves ? search.moves.next(s.want, s.random, search.leans ? towardFinish(player->m_position) : 0)
             : platformer::nextHeld(s.want, {s.pressChance, s.releaseChance, search.turnChance}, s.random);
         if (!search.waiting && touchesOrb(layer) && std::bernoulli_distribution(ORB_PRESS)(s.random)) {
@@ -731,6 +755,8 @@ namespace solver::detail {
         search.turnChance = TURN_CHANCES[turn(s.random)];
         search.useMoves = std::bernoulli_distribution(MOVE_RUNS)(s.random);
         search.moves = {};
+        search.under = nullptr;
+        search.ride = {};
         // Where the run stands now is not where the last one stood.
         search.ground = 0;
         // Things are back where they were when the cell was taken.

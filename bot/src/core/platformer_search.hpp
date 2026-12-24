@@ -281,6 +281,68 @@ namespace platformer {
         }
     };
 
+    // A ride on something that moves: the player is carried while no walk key is held, and random moves soon
+    // walk off it. Most runs that get onto one hold still instead, jumping and stepping now and then, until
+    // they get off at a random moment.
+    class Ride {
+    public:
+        static constexpr double CHANCE = 0.8;
+        static constexpr double LEAVE = 1.0 / 600;  // per decision: 5 s on average
+        static constexpr int GRACE = 120;  // decisions off it that a jump may take
+        static constexpr int LIMIT = 4800;
+
+        // `carried`: the player stands on something that has just moved. The buttons to hold, if riding.
+        std::optional<buttons::Mask> next(bool carried, std::mt19937_64& random) {
+            if (carried) {
+                if (!m_on) {
+                    m_on = true;
+                    m_left = std::bernoulli_distribution(CHANCE)(random) ? LIMIT : 0;
+                    m_held = 0;
+                }
+                m_away = 0;
+            } else if (m_on && ++m_away > GRACE) {
+                m_on = false;
+                m_left = 0;
+            }
+            if (m_left == 0 || std::bernoulli_distribution(LEAVE)(random)) {
+                m_left = 0;
+                return std::nullopt;
+            }
+            --m_left;
+            constexpr buttons::Mask WALK = buttons::LEFT | buttons::RIGHT;
+            if (m_step > 0 && --m_step == 0) {
+                m_held &= ~WALK;
+            }
+            if (m_held & buttons::JUMP) {
+                if (--m_hold <= 0) {
+                    m_held &= ~buttons::JUMP;
+                }
+            } else if (std::bernoulli_distribution(1.0 / 180)(random)) {
+                // A jump goes straight up or to a side, for as long as it is held and a little more.
+                m_held = buttons::JUMP | side(random);
+                m_hold = Moves::span(1, 60, random);
+                m_step = m_hold + Moves::span(1, 30, random);
+            } else if (!(m_held & WALK) && std::bernoulli_distribution(1.0 / 180)(random)) {
+                m_held |= side(random);
+                m_step = Moves::span(1, 12, random);
+            }
+            return m_held;
+        }
+
+    private:
+        static buttons::Mask side(std::mt19937_64& random) {
+            constexpr buttons::Mask SIDES[]{0, buttons::LEFT, buttons::RIGHT};
+            return SIDES[std::uniform_int_distribution<int>(0, 2)(random)];
+        }
+
+        bool m_on = false;
+        int m_away = 0;
+        int m_left = 0;
+        int m_step = 0;
+        int m_hold = 0;
+        buttons::Mask m_held = 0;
+    };
+
     // Bookkeeping of the reached cells. The caller keeps what is needed to return to them.
     class Archive {
     public:
