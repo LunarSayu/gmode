@@ -383,7 +383,7 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         if (leftoversUntil && running) {
             leftoversTick(PlayLayer::get());
         } else if (tracing && running) {
-            if (solver::verifying()) {
+            if (recheck ? solver::active() : solver::verifying()) {
                 trace.check(PlayLayer::get());
             } else if (bot::mode() == bot::Mode::Playing) {
                 trace.play(PlayLayer::get());

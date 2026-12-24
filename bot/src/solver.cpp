@@ -172,7 +172,8 @@ namespace {
                     s.phase = Phase::Check;
                     replayFrom(layer, s.polished, 0);
                 } else {
-                    log::info("solver: even the found inputs failed from the start at {:.0f}%, playing them anyway", layer->getCurrentPercent());
+                    log::info("solver: even the found inputs failed from the start at {:.1f}% ({}), playing them anyway",
+                        layer->getCurrentPercent(), s.cause);
                     playFound(layer, s.found);
                 }
                 break;
