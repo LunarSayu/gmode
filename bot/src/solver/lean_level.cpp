@@ -97,9 +97,9 @@ namespace solver::detail {
 
         // Whether resetting a plain object would change anything a run depends on. It also puts back what only drawing
         // uses. An activated object is one on the screen; the reset takes it off when the screen is elsewhere.
+        // Toggled groups are not looked at here.
         bool plainChanged(GameObject const* object) {
-            return object->m_isGroupDisabled || object->m_enabledGroupsCounter != 0 || object->m_isActivated ||
-                object->m_isDisabled || object->m_isDisabled2 ||
+            return object->m_isActivated || object->m_isDisabled || object->m_isDisabled2 ||
                 object->m_positionX != object->m_startPosition.x || object->m_positionY != object->m_startPosition.y ||
                 object->m_lastPosition.x != object->m_startPosition.x || object->m_lastPosition.y != object->m_startPosition.y ||
                 object->m_positionXOffset != 0 || object->m_positionYOffset != 0 ||
@@ -184,6 +184,11 @@ namespace solver::detail {
         // does that only once, at the start.
         std::vector<short> variances;
         for (auto [object, isChanged] : m_objects) {
+            // A checkpoint toggles thousands of objects that differ in nothing else, so this is put back right here.
+            if (object->m_enabledGroupsCounter != 0) {
+                object->m_enabledGroupsCounter = 0;
+                object->m_isGroupDisabled = false;
+            }
             if (isChanged(object)) {
                 changed->addObject(object);
                 variances.push_back(object->m_varianceIndex);
