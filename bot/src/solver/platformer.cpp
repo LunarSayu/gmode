@@ -644,10 +644,15 @@ namespace solver::detail {
         s.want = search.waiting ? 0
             : search.useMoves ? search.moves.next(s.want, s.random, search.leans ? towardFinish(player->m_position) : 0)
             : platformer::nextHeld(s.want, {s.pressChance, s.releaseChance, search.turnChance}, s.random);
-        if (!search.waiting && !(s.want & buttons::JUMP) && touchesOrb(layer) &&
-            std::bernoulli_distribution(ORB_PRESS)(s.random)) {
-            s.want |= buttons::JUMP;
-            search.moves.hold = platformer::Moves::span(1, ORB_HOLD, s.random);
+        if (!search.waiting && touchesOrb(layer) && std::bernoulli_distribution(ORB_PRESS)(s.random)) {
+            if (!(s.want & buttons::JUMP)) {
+                s.want |= buttons::JUMP;
+                search.moves.hold = platformer::Moves::span(1, ORB_HOLD, s.random);
+            } else if (!player->m_isDashing) {
+                // A button held since before the orb does not use it: let go, to press again.
+                s.want &= ~buttons::JUMP;
+                search.moves.wait = 1;
+            }
         }
         return true;
     }
