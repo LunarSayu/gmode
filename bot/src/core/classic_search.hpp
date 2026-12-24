@@ -58,6 +58,25 @@ namespace classic {
         std::vector<macro::Input> inputs;
     };
 
+    // The nodes from the level start to `node`.
+    inline std::vector<int> chain(std::vector<Node> const& nodes, int node) {
+        std::vector<int> path;
+        for (; node >= 0; node = nodes[node].parent) {
+            path.push_back(node);
+        }
+        std::ranges::reverse(path);
+        return path;
+    }
+
+    // The inputs from the level start up to the state of `node`.
+    inline std::vector<macro::Input> inputsTo(std::vector<Node> const& nodes, int node) {
+        std::vector<macro::Input> inputs;
+        for (int n : chain(nodes, node)) {
+            inputs.insert(inputs.end(), nodes[n].inputs.begin(), nodes[n].inputs.end());
+        }
+        return inputs;
+    }
+
     inline void mixBody(uint64_t& key, float y, double velocity, int kind) {
         mix(key, static_cast<int64_t>(std::floor(y / CELL_HEIGHT)));
         mix(key, kind);
