@@ -259,6 +259,14 @@ namespace {
         return count;
     }
 
+    size_t countNodes(CCNode* node) {
+        size_t count = 1;
+        for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) {
+            count += countNodes(child);
+        }
+        return count;
+    }
+
     void leftoversTick(PlayLayer* layer) {
         if (bot::mode() != bot::Mode::Playing || leftovers == Leftovers::Search) {
             return;
@@ -271,8 +279,8 @@ namespace {
         if (progress < leftoversUntil) {
             return;
         }
-        log::info("autotest: played up to progress {} in {:.1f} s", progress,
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - playbackStart).count());
+        log::info("autotest: played up to progress {} in {:.1f} s, {} nodes in the level", progress,
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - playbackStart).count(), countNodes(layer));
         if (leftovers == Leftovers::After) {
             endTest("the macro held after the search");
             return;
