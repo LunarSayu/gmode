@@ -172,7 +172,8 @@ namespace {
                     s.phase = Phase::Check;
                     replayFrom(layer, s.polished, 0);
                 } else {
-                    log::info("solver: even the found inputs failed from the start at {:.0f}%, playing them anyway", layer->getCurrentPercent());
+                    log::info("solver: even the found inputs failed from the start at {:.1f}% ({}), playing them anyway",
+                        layer->getCurrentPercent(), s.cause);
                     playFound(layer, s.found);
                 }
                 break;
@@ -321,6 +322,17 @@ void solver::start(Options options) {
         startPlatformer(layer);
     }
     bot::setStatus("Ищу путь…");
+}
+
+void solver::recheck(std::vector<macro::Input> inputs) {
+    // A search learns which portals have to be taken; these inputs know already.
+    start({.portals = false, .fromSaved = false});
+    if (!s.active) {
+        return;
+    }
+    s.phase = Phase::Check;
+    s.found = s.polished = std::move(inputs);
+    replayFrom(PlayLayer::get(), s.polished, 0);
 }
 
 void solver::stop() {

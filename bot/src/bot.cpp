@@ -1,12 +1,15 @@
 #include "bot.hpp"
 #include "core/buttons.hpp"
 #include "macro.hpp"
+#include "practice_fix.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
+
+#include <Psapi.h>
 
 using namespace geode::prelude;
 using bot::Mode;
@@ -16,12 +19,18 @@ namespace {
     // After a hitch the level goes on slower instead of catching up.
     constexpr float MAX_FRAME = 0.1f;
 
+    // How often a playback notes the frame rate and the memory: both have broken one before.
+    constexpr float NOTE_EVERY = 10;
+
     struct State {
         Mode mode = Mode::Idle;
         macro::Macro macro;
         size_t next = 0;
         // Playback time not simulated yet.
         float time = 0;
+        // Seconds and frames since the last note.
+        float noteTime = 0;
+        int noteFrames = 0;
         bool injecting = false;
         std::string status;
     };
@@ -30,6 +39,20 @@ namespace {
 
     bool isActive(GJBaseGameLayer* layer) {
         return s.mode != Mode::Idle && layer == PlayLayer::get();
+    }
+
+    void notePerformance(float dt, unsigned progress) {
+        s.noteTime += dt;
+        ++s.noteFrames;
+        if (s.noteTime < NOTE_EVERY) {
+            return;
+        }
+        PROCESS_MEMORY_COUNTERS_EX memory{};
+        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+        log::info("playback at progress {}: {:.0f} frames per second, {} MB of memory", progress, s.noteFrames / s.noteTime,
+            memory.PrivateUsage >> 20);
+        s.noteTime = 0;
+        s.noteFrames = 0;
     }
 
     PlayLayer* levelOrComplain() {
@@ -80,6 +103,8 @@ void bot::play() {
     s.macro = std::move(loaded).unwrap();
     s.mode = Mode::Playing;
     s.time = 0;
+    s.noteTime = 0;
+    s.noteFrames = 0;
     s.status = fmt::format("Воспроизведение: {} нажатий.", s.macro.inputs.size());
     level->resetLevelFromStart();
 }
@@ -128,6 +153,7 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
             GJBaseGameLayer::update(dt);
             return;
         }
+        notePerformance(dt, m_gameState.m_currentProgress);
         s.time += std::min(dt, MAX_FRAME);
         while (s.time >= TICK && isActive(this)) {
             s.time -= TICK;
@@ -155,14 +181,39 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
 };
 
 class $modify(BotPlayLayer, PlayLayer) {
+    // What the first reset of a level left behind, before anything was played.
+    struct Fresh {
+        std::array<practice_fix::Snapshot, 2> players;
+        double totalTime;
+    };
+
+    struct Fields {
+        std::optional<Fresh> fresh;
+    };
+
+    // Under the bot every run starts as the first one does. By itself a reset keeps much of what the last attempt did to
+    // the players, like slopes, jumps and where they were a tick ago, and a clock that runs on over all attempts. The
+    // game asks that clock whether, say, 0.05 s have passed since a landing. That is exactly 12 ticks, so rounding
+    // decides, and it falls differently with every start time.
     void resetLevel() {
-        if (s.mode != Mode::Idle) {
-            // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
-            if (m_isPlatformer) {
-                removeAllCheckpoints();
-            }
+        bool underBot = s.mode != Mode::Idle || solver::active();
+        // A platformer respawns at its own checkpoints, but a macro only holds from the level start.
+        if (s.mode != Mode::Idle && m_isPlatformer) {
+            removeAllCheckpoints();
+        }
+        if (underBot) {
+            // As resetLevelFromStart does. Otherwise the camera would start further left.
+            m_freezeStartCamera = true;
         }
         PlayLayer::resetLevel();
+        auto& fresh = m_fields->fresh;
+        if (!fresh) {
+            fresh = Fresh{{practice_fix::capture(m_player1), practice_fix::capture(m_player2)}, m_gameState.m_totalTime};
+        } else if (underBot && m_checkpointArray->count() == 0) {
+            practice_fix::apply(m_player1, fresh->players[0]);
+            practice_fix::apply(m_player2, fresh->players[1]);
+            m_gameState.m_totalTime = fresh->totalTime;
+        }
         if (s.mode == Mode::Recording) {
             s.macro.inputs.clear();
         }
@@ -188,8 +239,8 @@ class $modify(BotPlayLayer, PlayLayer) {
             s.mode = Mode::Idle;
             s.status = m_isPlatformer ? std::string("Макрос разбился.")
                 : fmt::format("Макрос разбился на {}%.", static_cast<int>(getCurrentPercent()));
-            log::info("playback died at {}%, x {:.0f} y {:.0f}, progress {}", getCurrentPercent(),
-                player->m_position.x, player->m_position.y, m_gameState.m_currentProgress);
+            log::info("playback died at {}%, x {:.0f} y {:.0f}, progress {}, by object {}", getCurrentPercent(),
+                player->m_position.x, player->m_position.y, m_gameState.m_currentProgress, object ? object->m_objectID : 0);
         }
     }
 

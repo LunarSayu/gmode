@@ -4,6 +4,7 @@
 #include "bot.hpp"
 #include "level_queue.hpp"
 #include "level_search.hpp"
+#include "macro.hpp"
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
@@ -19,6 +20,7 @@ using namespace geode::prelude;
 namespace {
     bool pending = false;
     bool playOnly = false;
+    bool recheck = false;
     bool searchOnly = false;
     bool probe = false;
     bool dump = false;
@@ -34,6 +36,18 @@ namespace {
     // With "trace", compares the playback with the final check.
     bool tracing = false;
     autotest::Trace trace;
+    // "slow300" draws out every frame of the playback to that many milliseconds, like a busy computer.
+    int slowFrame = 0;
+
+    // "clocks10" rechecks the saved macro ten times, with the clock that runs on over all attempts set further each time.
+    int clocksLeft = 0;
+    constexpr double CLOCK_STEP = 101.7;
+
+    // "leftovers12000 limit60" plays the saved macro up to that progress, searches for a minute and plays it again, to find
+    // what a search leaves behind in the level.
+    unsigned leftoversUntil = 0;
+    enum class Leftovers { Before, Search, After } leftovers = Leftovers::Before;
+    std::chrono::steady_clock::time_point playbackStart;
 
     uint64_t wayTicks = 0;
     uint64_t waySum = 0;
@@ -149,6 +163,16 @@ namespace {
         float m_waited = 0;
     };
 
+    // Checks the saved macro of the level again and plays it.
+    void recheckMacro() {
+        auto saved = macro::load(PlayLayer::get()->m_level);
+        if (!saved) {
+            endTest("no macro");
+            return;
+        }
+        solver::recheck(std::move(saved).unwrap().inputs);
+    }
+
     void openLevel(int id) {
         auto* manager = GameLevelManager::sharedState();
         auto* level = isMainLevel(id) ? manager->getMainLevel(id, false) : manager->getSavedLevel(id);
@@ -241,6 +265,39 @@ namespace {
         return count;
     }
 
+    size_t countNodes(CCNode* node) {
+        size_t count = 1;
+        for (auto* child : CCArrayExt<CCNode*>(node->getChildren())) {
+            count += countNodes(child);
+        }
+        return count;
+    }
+
+    void leftoversTick(PlayLayer* layer) {
+        if (bot::mode() != bot::Mode::Playing || leftovers == Leftovers::Search) {
+            return;
+        }
+        unsigned progress = layer->m_gameState.m_currentProgress;
+        if (progress <= 2) {
+            playbackStart = std::chrono::steady_clock::now();
+        }
+        leftovers == Leftovers::Before ? trace.check(layer) : trace.play(layer);
+        if (progress < leftoversUntil) {
+            return;
+        }
+        log::info("autotest: played up to progress {} in {:.1f} s, {} nodes in the level", progress,
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - playbackStart).count(), countNodes(layer));
+        if (leftovers == Leftovers::After) {
+            endTest("the macro held after the search");
+            return;
+        }
+        leftovers = Leftovers::Search;
+        Loader::get()->queueInMainThread([] {
+            bot::stop();
+            solver::start(options);
+        });
+    }
+
     int countCoins(GJBaseGameLayer* layer) {
         int count = 0;
         for (auto [id, object] : CCDictionaryExt<int, GameObject*>(layer->m_collectedItems)) {
@@ -296,6 +353,7 @@ class $modify(AutotestMenu, MenuLayer) {
         options.coins = text.unwrap().find("coins") != std::string::npos;
         options.portals = text.unwrap().find("skip") == std::string::npos;
         playOnly = text.unwrap().find("play") != std::string::npos;
+        recheck = text.unwrap().find("recheck") != std::string::npos;
         options.timeLimit = numberAfter(text.unwrap(), "limit");
         // Without "resume" a test searches from nothing, so that runs can be compared.
         options.fromSaved = text.unwrap().find("resume") != std::string::npos;
@@ -304,6 +362,10 @@ class $modify(AutotestMenu, MenuLayer) {
         dump = text.unwrap().find("dump") != std::string::npos;
         profiling = text.unwrap().find("profile") != std::string::npos;
         tracing = text.unwrap().find("trace") != std::string::npos;
+        leftoversUntil = numberAfter(text.unwrap(), "leftovers");
+        clocksLeft = numberAfter(text.unwrap(), "clocks");
+        recheck = recheck || clocksLeft > 0;
+        slowFrame = numberAfter(text.unwrap(), "slow");
         searchOnly = text.unwrap().find("search") != std::string::npos;
         quitAfter = text.unwrap().find("quit") != std::string::npos;
         log::info("autotest: level {}, coins {}, portals {}", id, options.coins, options.portals);
@@ -335,8 +397,13 @@ class $modify(AutotestBase, GJBaseGameLayer) {
 
     void processQueuedButtons(float dt, bool clearInputQueue) {
         ++probeTicks;
-        if (tracing && running) {
-            if (solver::verifying()) {
+        if (clocksLeft > 0 && solver::active() && m_gameState.m_currentProgress <= 2) {
+            m_gameState.m_totalTime = clocksLeft * CLOCK_STEP;
+        }
+        if (leftoversUntil && running) {
+            leftoversTick(PlayLayer::get());
+        } else if (tracing && running) {
+            if (recheck ? solver::active() : solver::verifying()) {
                 trace.check(PlayLayer::get());
             } else if (bot::mode() == bot::Mode::Playing) {
                 trace.play(PlayLayer::get());
@@ -359,11 +426,29 @@ class $modify(AutotestBase, GJBaseGameLayer) {
         if (running) {
             pauseAndResume();
         }
-        if (running && !resumeAt && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
+        if (running && clocksLeft > 0 && solver::outcome() == solver::Outcome::Solved) {
+            log::info("autotest: rechecked with the clock at {:.1f} s", clocksLeft * CLOCK_STEP);
+            bot::stop();
+            wasPlaying = false;
+            --clocksLeft > 0 ? recheckMacro() : endTest("rechecks done");
+            return;
+        }
+        if (running && leftovers == Leftovers::Search && !solver::active()) {
+            if (solver::outcome() == solver::Outcome::GaveUp) {
+                leftovers = Leftovers::After;
+                Loader::get()->queueInMainThread([] { bot::play(); });
+            }
+            wasPlaying = false;
+            return;
+        }
+        if (running && !resumeAt && leftovers != Leftovers::After && !solver::active() && (solver::outcome() == solver::Outcome::GaveUp || solver::outcome() == solver::Outcome::Stopped)) {
             endTest("no path found");
         }
         // The playback stops only by dying: levelComplete ends the test itself.
         bool playing = bot::mode() == bot::Mode::Playing;
+        if (playing && slowFrame > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(slowFrame));
+        }
         if (running && wasPlaying && !playing) {
             endTest("playback died");
         }
@@ -436,7 +521,7 @@ class $modify(AutotestPlay, PlayLayer) {
                 profiler.start();
             }
             if (!probe) {
-                Loader::get()->queueInMainThread([] { playOnly ? bot::play() : solver::start(options); });
+                Loader::get()->queueInMainThread([] { recheck ? recheckMacro() : playOnly || leftoversUntil ? bot::play() : solver::start(options); });
             }
         }
     }
