@@ -138,9 +138,10 @@ namespace solver::detail {
                 object->m_positionXOffset != 0 || object->m_positionYOffset != 0 ||
                 object->m_rotationXOffset != 0 || object->m_rotationYOffset != 0 ||
                 object->m_scaleXOffset != 0 || object->m_scaleYOffset != 0 ||
-                // The part of the offsets above that comes from area effects, and the step they were last applied in.
+                // The part of the offsets above that comes from area effects.
                 object->m_unk2A8 != 0 || object->m_unk2B0 != 0 || object->m_unk2BC != 0 || object->m_unk2C0 != 0 ||
-                object->m_unk4C8 != -1 ||
+                // The steps in which it was last moved, changed by an area effect, and turned or scaled.
+                object->m_unk4C4 != -1 || object->m_unk4C8 != -1 || object->m_unk4CC != -1 ||
                 object->m_scaleX != object->m_startScaleX || object->m_scaleY != object->m_startScaleY ||
                 object->m_fRotationX != object->m_startRotationX || object->m_fRotationY != object->m_startRotationY;
         }
@@ -150,8 +151,8 @@ namespace solver::detail {
             auto const* object = static_cast<EnhancedGameObject const*>(plain);
             return plainChanged(plain) || object->m_activated || object->m_activatedByPlayer1 ||
                 object->m_activatedByPlayer2 || object->m_poweredOn || object->m_state != 0 || object->m_animateOnTrigger ||
-                // The steps in which its position was last saved, and in which it was last moved, rotated or scaled.
-                object->m_unk4C0 != -1 || object->m_unk4C4 != -1 || object->m_unk4CC != -1;
+                // The step in which its position was last saved.
+                object->m_unk4C0 != -1;
         }
 
         // Picks the check for an object. The classes that reset more than the two above are always reset.

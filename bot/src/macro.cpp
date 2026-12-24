@@ -17,9 +17,15 @@ namespace {
     }
 }
 
-void macro::seedRandom(uint64_t seed) {
+void macro::beginRun(GJBaseGameLayer* layer, uint64_t seed) {
     GameToolbox::fast_srand(seed);
+    // A second random state, from which a reset gives every object its variance.
     *reinterpret_cast<uint64_t*>(geode::base::get() + 0x90bfd8) = seed;
+    // The steps in which an object was last moved and turned. A reset leaves them, and a move in the same step of the next
+    // run would then not refresh the box of the object.
+    for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
+        object->m_unk4C4 = object->m_unk4CC = -1;
+    }
 }
 
 // GDR-style JSON so other bots that honor `framerate` can read it.

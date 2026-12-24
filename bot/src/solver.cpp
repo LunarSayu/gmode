@@ -348,7 +348,7 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
     // The same as for the playback, see bot.cpp.
     void resetActiveEnterEffects() {
         if (isSearching(this)) {
-            macro::seedRandom(macro::SEED);
+            macro::beginRun(this, macro::SEED);
         }
         GJBaseGameLayer::resetActiveEnterEffects();
     }

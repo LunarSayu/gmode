@@ -102,7 +102,7 @@ class $modify(BotBaseLayer, GJBaseGameLayer) {
     // first triggers.
     void resetActiveEnterEffects() {
         if (isActive(this)) {
-            macro::seedRandom(s.macro.seed);
+            macro::beginRun(this, s.macro.seed);
         }
         GJBaseGameLayer::resetActiveEnterEffects();
     }
