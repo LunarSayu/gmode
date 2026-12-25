@@ -38,6 +38,7 @@ namespace solver::detail {
         float right;
         std::vector<GameObject*> portals;
         int misses = 0;
+        bool reached = false;
         bool proven = false;
         bool dropped = false;
     };
@@ -152,6 +153,8 @@ namespace solver::detail {
         buttons::Mask want = 0;
         buttons::Mask held = 0;
         size_t lastDecision = SIZE_MAX;
+        // The progress of the level when this exploration started.
+        unsigned startedAt = 0;
         // Polish and verify: `found` is the search result, `polished` the accepted inputs so far, `replay`
         // the inputs injected now. Polish tests removing polished[pair] and
         // polished[partner], the next input of the same button.

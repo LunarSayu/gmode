@@ -24,6 +24,7 @@ namespace solver::detail {
             s.cause.clear();
             s.finished = false;
             s.lastDecision = SIZE_MAX;
+            s.startedAt = s.level->m_gameState.m_currentProgress;
             ++s.attempts;
         }
 

@@ -37,6 +37,8 @@ namespace solver::detail {
         // Without progress for GATE_STUCK attempts the gate at the front is a likely reason.
         constexpr int GATE_STUCK = 2000;
         constexpr int GATE_STUCK_PATIENCE = 150;
+        // A gate some run has flown through can be reached, so it is no decoration. It may still be a trap.
+        constexpr int GATE_REACHED_PATIENCE = 10000;
         // A source counts as passed this far behind the player: what it triggers may act a few ticks later.
         constexpr float SOURCE_GRACE = 90;
         // Where passing a coin may not lose it (turning gameplay, switches), this many runs ended for it without
@@ -44,14 +46,39 @@ namespace solver::detail {
         constexpr int COIN_PATIENCE = 3000;
 
         // GD picks up coins and enters portals when a player's rect touches them.
-        bool touches(PlayLayer* layer, GameObject* object) {
-            auto rect = object->getObjectRect();
-            return layer->m_player1->getObjectRect().intersectsRect(rect) ||
-                (layer->m_gameState.m_isDualMode && layer->m_player2->getObjectRect().intersectsRect(rect));
+        // The rect of the player object itself can run away from where the player is, 100 units and more on Orbit. The game
+        // does not go by that.
+        CCRect rectOf(PlayerObject* player) {
+            auto size = player->getObjectRect().size;
+            return {player->m_position.x - size.width / 2, player->m_position.y - size.height / 2, size.width, size.height};
         }
 
-        bool isRoutePortal(GameObjectType type) {
-            switch (type) {
+        bool touches(PlayLayer* layer, GameObject* object) {
+            auto rect = object->getObjectRect();
+            return rectOf(layer->m_player1).intersectsRect(rect) ||
+                (layer->m_gameState.m_isDualMode && rectOf(layer->m_player2).intersectsRect(rect));
+        }
+
+        // The speed a portal gives, 0 if it is no speed portal: those share their type with triggers. At another speed
+        // everything that moves comes too early or too late.
+        float speedOf(GameObject* object) {
+            switch (object->m_objectID) {
+                case 200: return 0.7f;
+                case 201: return 0.9f;
+                case 202: return 1.1f;
+                case 203: return 1.3f;
+                case 1334: return 1.6f;
+                default: return 0;
+            }
+        }
+
+        bool passes(PlayLayer* layer, GameObject* portal) {
+            float speed = speedOf(portal);
+            return touches(layer, portal) && (speed == 0 || std::abs(layer->m_player1->m_playerSpeed - speed) < 0.05f);
+        }
+
+        bool isRoutePortal(GameObject* object) {
+            switch (object->getType()) {
                 case GameObjectType::InverseGravityPortal:
                 case GameObjectType::NormalGravityPortal:
                 case GameObjectType::GravityTogglePortal:
@@ -69,7 +96,7 @@ namespace solver::detail {
                 case GameObjectType::SoloPortal:
                     return true;
                 default:
-                    return false;
+                    return speedOf(object) > 0;
             }
         }
     }
@@ -234,7 +261,7 @@ namespace solver::detail {
     // A run that loses more coins than the level has to spare can no longer collect them all and counts as a
     // death. Losing is only judged while going right: reversed and rotated stretches may lead back to a coin.
     void checkCoins(PlayLayer* layer) {
-        float x = layer->m_player1->getObjectRect().getMinX();
+        float x = rectOf(layer->m_player1).getMinX();
         bool judged = !layer->m_isPlatformer && heading(layer->m_player1) == 1;
         int spare = static_cast<int>(s.coinObjects.size()) - s.requiredCoins;
         std::vector<size_t> lost;
@@ -399,13 +426,13 @@ namespace solver::detail {
     void findGates(PlayLayer* layer) {
         std::vector<GameObject*> portals;
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
-            if (isRoutePortal(object->getType())) {
+            if (isRoutePortal(object)) {
                 portals.push_back(object);
             }
         }
         std::ranges::sort(portals, {}, [](GameObject* portal) { return portal->getObjectRect().getMinX(); });
         s.gates.clear();
-        float start = layer->m_player1->getObjectRect().getMaxX();
+        float start = rectOf(layer->m_player1).getMaxX();
         for (auto* portal : portals) {
             auto rect = portal->getObjectRect();
             if (rect.getMaxX() < start) {
@@ -422,14 +449,16 @@ namespace solver::detail {
     
     // Flying past a gate without touching any of its portals counts as a death.
     void checkGates(PlayLayer* layer) {
-        float x = layer->m_player1->getObjectRect().getMinX();
+        float x = rectOf(layer->m_player1).getMinX();
         bool judged = heading(layer->m_player1) == 1;
         for (size_t i = s.nextGate; i-- > 0 && !s.gates[i].proven;) {
             s.gates[i].proven = !s.gates[i].dropped && x > s.gates[i].right + GATE_PROOF;
         }
         while (s.nextGate < s.gates.size()) {
             auto& gate = s.gates[s.nextGate];
-            if (gate.dropped || std::ranges::any_of(gate.portals, [&](GameObject* portal) { return touches(layer, portal); })) {
+            bool passed = std::ranges::any_of(gate.portals, [&](GameObject* portal) { return passes(layer, portal); });
+            gate.reached |= passed;
+            if (gate.dropped || passed) {
                 ++s.nextGate;
                 continue;
             }
@@ -448,7 +477,7 @@ namespace solver::detail {
             bool outOfReach = std::ranges::none_of(gate.portals,
                 [&](GameObject* portal) { return std::abs(portal->getObjectRect().getMidY() - y) < GATE_FAR; });
             bool stuck = s.attempts - s.advancedAt > GATE_STUCK;
-            int patience = outOfReach ? GATE_FAR_PATIENCE : stuck ? GATE_STUCK_PATIENCE : GATE_PATIENCE;
+            int patience = gate.reached ? GATE_REACHED_PATIENCE : outOfReach ? GATE_FAR_PATIENCE : stuck ? GATE_STUCK_PATIENCE : GATE_PATIENCE;
             if (!gate.proven && ++gate.misses >= patience) {
                 gate.dropped = true;
                 auto* portal = gate.portals.front();

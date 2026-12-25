@@ -109,6 +109,7 @@ namespace {
     }
 
     constexpr int STUCK_LOG_EVERY = 500;
+    constexpr unsigned SETTLE_PROGRESS = 4;
 
     // Counts what ends the runs near the front once it stands still, and logs the most common causes.
     void logStuck(PlayLayer* layer) {
@@ -449,12 +450,15 @@ class $modify(SolverBaseLayer, GJBaseGameLayer) {
             }
             GJBaseGameLayer::update(TICK);
             ++s.ticks;
+            // For the first ticks after a respawn objects are not yet where area effects keep them, and the player would seem
+            // to touch what is elsewhere.
+            bool settled = layer->m_gameState.m_currentProgress > s.startedAt + SETTLE_PROGRESS;
             if (layer->m_isPlatformer) {
                 platformerTouch(layer);
-            } else if (s.coins) {
+            } else if (s.coins && settled) {
                 checkCoins(layer);
             }
-            if (s.portals) {
+            if (s.portals && settled) {
                 checkGates(layer);
             }
             if (s.finished || s.died) {

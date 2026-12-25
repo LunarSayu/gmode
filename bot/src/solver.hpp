@@ -10,7 +10,7 @@ namespace solver {
     struct Options {
         // Only a run that collects every coin of the level counts.
         bool coins = false;
-        // Flying past a game mode, gravity, size or dual portal counts as a death.
+        // Flying past a game mode, gravity, size, speed or dual portal counts as a death.
         bool portals = true;
         // Seconds of search before settling for fewer coins, and then before giving up. 0 is no limit.
         int timeLimit = 0;
