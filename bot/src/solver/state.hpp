@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/bands.hpp"
 #include "../core/buttons.hpp"
 #include "../core/classic_search.hpp"
 #include "../core/item_graph.hpp"
@@ -41,10 +42,10 @@ namespace solver::detail {
         bool dropped = false;
     };
 
-    // How low and high the objects reach in one stretch of the level that a player can touch.
-    struct Column {
-        float low = 1e9f;
-        float high = -1e9f;
+    // What stood around one stretch of the level when a player was there.
+    struct Surroundings {
+        int seenAt = 0;
+        std::vector<bands::Band> bands;
     };
 
     struct Cell {
@@ -109,7 +110,7 @@ namespace solver::detail {
         std::vector<int> coinMisses;
         bool portals = false;
         std::vector<Gate> gates;
-        std::vector<Column> columns;
+        std::unordered_map<int, Surroundings> surroundings;
         std::vector<Node> nodes;
         std::unordered_map<uint64_t, Cell> cells;
         // Made by the first reset. Gone while the level has to be complete: in the check from the start and when stopped.
@@ -142,8 +143,8 @@ namespace solver::detail {
         std::optional<classic::Steering> steering;
         size_t nextScripted = 0;
         size_t fineCells = 0;
-        // Most checkpoints to hold, known once they have filled the memory meant for them.
-        size_t checkpointLimit = 0;
+        // How far the memory may grow since checkpoints were dropped for it.
+        size_t memoryLimit = 0;
         size_t fineForgottenAt = 0;
         int divergedRetries = 0;
         std::string way = "plain";

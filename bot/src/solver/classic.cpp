@@ -24,8 +24,14 @@ namespace solver::detail {
         // Likewise for each step of the item counters the coins need.
         constexpr double ITEM_BONUS = 3;
         constexpr int LOG_EVERY = 500;
-        // On a huge level the checkpoints of a long search took 5 GB. The game may take this part of the memory.
+        // The checkpoints of a long search took 11 GB on a huge level, where each grows to 2 MB towards the end. The game
+        // may take this part of the memory, and is to leave this much to the rest of the computer.
         constexpr size_t MEMORY_SHARE = 4;
+        constexpr size_t MEMORY_LEFT = size_t{3} << 30;
+        // Dropping checkpoints does not give all of their memory back. It has to grow this much before the next time.
+        constexpr size_t MEMORY_GROWTH = size_t{512} << 20;
+        // Checked every so many cells.
+        constexpr size_t MEMORY_STEP = 100;
 
         int kindOf(PlayLayer* layer, PlayerObject* p) {
             int kind = layer->m_gameState.m_isDualMode;
@@ -129,7 +135,7 @@ namespace solver::detail {
 
         // Drops the half of the checkpoints least likely to be picked.
         void saveMemory() {
-            if (!s.checkpointLimit && memory::used() < memory::installed() / MEMORY_SHARE) {
+            if (memory::used() < std::max(memory::allowance(MEMORY_SHARE, MEMORY_LEFT), s.memoryLimit)) {
                 return;
             }
             std::vector<Cell*> held;
@@ -137,12 +143,6 @@ namespace solver::detail {
                 if (cell.checkpoint) {
                     held.push_back(&cell);
                 }
-            }
-            if (!s.checkpointLimit) {
-                s.checkpointLimit = held.size();
-            }
-            if (held.size() < s.checkpointLimit) {
-                return;
             }
             auto half = held.begin() + static_cast<ptrdiff_t>(held.size() / 2);
             std::ranges::nth_element(held, half, {}, [](Cell const* cell) {
@@ -155,6 +155,7 @@ namespace solver::detail {
                     ++dropped;
                 }
             }
+            s.memoryLimit = memory::used() + MEMORY_GROWTH;
             log::info("solver: {} MB in use, dropped {} of {} checkpoints", memory::used() >> 20, dropped, held.size());
         }
 
@@ -188,6 +189,9 @@ namespace solver::detail {
             if (k >= s.forgottenAt + FORGET_STEP) {
                 s.forgottenAt = k;
                 forgetOldCells();
+            }
+            if (s.cells.size() % MEMORY_STEP == 0) {
+                saveMemory();
             }
         }
 
@@ -223,7 +227,6 @@ namespace solver::detail {
             }
             if (s.attempts % LOG_EVERY == 0) {
                 logProgress();
-                saveMemory();
             }
         }
     }

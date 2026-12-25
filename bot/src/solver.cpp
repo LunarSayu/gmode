@@ -299,9 +299,8 @@ void solver::start(Options options) {
     };
     takeOver(layer);
     restartFromStart(layer);
-    // Coins, bounds and gates are measured from the level start, wherever the player has been before.
+    // Coins and gates are measured from the level start, wherever the player has been before.
     findCoins(layer);
-    findBounds(layer);
     s.requiredCoins = std::min(s.requiredCoins, static_cast<int>(s.coinObjects.size()));
     s.coins = s.coins && s.requiredCoins > 0;
     if (s.portals) {

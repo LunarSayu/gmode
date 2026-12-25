@@ -15,12 +15,19 @@ namespace solver::detail {
         // GATE_PATIENCE misses drop it as decoration or a trap off the route.
         constexpr float GATE_PROOF = 900;
         constexpr int GATE_PATIENCE = 1000;
-        // The level is cut into columns this wide to know how high and low its objects reach around the player.
-        constexpr float COLUMN = 300;
-        constexpr int COLUMNS_BEHIND = 2;
-        constexpr int COLUMNS_AHEAD = 3;
+        // A player is outside the level with nothing to touch this near. Triggers can bring a level from elsewhere, so what
+        // counts is where the objects are at the moment, this far behind and ahead.
         constexpr float OUTSIDE_MARGIN = 150;
-        // Triggers can bring objects from elsewhere, so being outside is held against runs only this long.
+        constexpr float SEEN_BEHIND = 600;
+        constexpr float SEEN_AHEAD = 900;
+        // Between two objects up to two screens apart is inside too.
+        constexpr float SEEN_GAP = 640;
+        // One look holds for this stretch of the level, and for whoever seems outside this many attempts.
+        constexpr float SEEN_STRETCH = 100;
+        constexpr int SEEN_ATTEMPTS = 200;
+        // Hazards wider than this close the void off.
+        constexpr float SLAB_WIDTH = 300;
+        // Being outside is held against runs only this long.
         constexpr int OUTSIDE_PATIENCE = 6000;
 
         // Portals this far above or below the player are off the screen: on another floor of a level that turns back,
@@ -356,21 +363,21 @@ namespace solver::detail {
             way.droppedPortals.size(), way.passableCoins.size(), s.requiredCoins);
     }
 
-    void findBounds(PlayLayer* layer) {
-        s.columns.clear();
+    // The heights of what a player here can touch at the moment.
+    std::vector<bands::Band> bandsAt(PlayLayer* layer, float x) {
+        std::vector<bands::Band> found;
         for (auto* object : CCArrayExt<GameObject*>(layer->m_objects)) {
             auto type = object->getType();
-            auto rect = object->getObjectRect();
-            if (type == GameObjectType::Decoration || type == GameObjectType::Modifier || rect.getMidX() < 0) {
+            if (type == GameObjectType::Decoration || type == GameObjectType::Modifier || object->m_isGroupDisabled) {
                 continue;
             }
-            auto index = static_cast<size_t>(rect.getMidX() / COLUMN);
-            if (index >= s.columns.size()) {
-                s.columns.resize(index + 1);
+            auto rect = object->getObjectRect();
+            bool slab = type == GameObjectType::Hazard && rect.size.width > SLAB_WIDTH;
+            if (!slab && rect.getMaxX() > x - SEEN_BEHIND && rect.getMinX() < x + SEEN_AHEAD) {
+                found.push_back({rect.getMinY(), rect.getMaxY()});
             }
-            s.columns[index].low = std::min(s.columns[index].low, rect.getMinY());
-            s.columns[index].high = std::max(s.columns[index].high, rect.getMaxY());
         }
+        return found;
     }
 
     bool outsideLevel(PlayLayer* layer) {
@@ -378,13 +385,15 @@ namespace solver::detail {
             return false;
         }
         auto position = layer->m_player1->m_position;
-        int column = static_cast<int>(position.x / COLUMN);
-        Column around;
-        for (int i = std::max(column - COLUMNS_BEHIND, 0); i <= column + COLUMNS_AHEAD && i < static_cast<int>(s.columns.size()); ++i) {
-            around.low = std::min(around.low, s.columns[i].low);
-            around.high = std::max(around.high, s.columns[i].high);
+        auto [seen, isNew] = s.surroundings.try_emplace(static_cast<int>(position.x / SEEN_STRETCH));
+        auto& around = seen->second;
+        auto outside = [&] { return !around.bands.empty() && !bands::contain(around.bands, position.y, OUTSIDE_MARGIN); };
+        if (isNew || (outside() && s.attempts - around.seenAt > SEEN_ATTEMPTS)) {
+            around.seenAt = s.attempts;
+            around.bands.append_range(bandsAt(layer, position.x));
+            around.bands = bands::join(std::move(around.bands), SEEN_GAP);
         }
-        return around.low <= around.high && (position.y > around.high + OUTSIDE_MARGIN || position.y < around.low - OUTSIDE_MARGIN);
+        return outside();
     }
 
     void findGates(PlayLayer* layer) {

@@ -4,6 +4,8 @@
 
 #include <Psapi.h>
 
+#include <algorithm>
+
 namespace memory {
     // What the game holds for itself, in bytes.
     inline size_t used() {
@@ -12,9 +14,11 @@ namespace memory {
         return counters.PrivateUsage;
     }
 
-    inline size_t installed() {
+    // How much the game may hold: a part of what is installed, but leaving `left` bytes to everything else.
+    inline size_t allowance(size_t share, size_t left) {
         MEMORYSTATUSEX status{.dwLength = sizeof(MEMORYSTATUSEX)};
         GlobalMemoryStatusEx(&status);
-        return status.ullTotalPhys;
+        size_t reachable = used() + status.ullAvailPageFile;
+        return std::min<size_t>(status.ullTotalPhys / share, reachable > left ? reachable - left : 0);
     }
 }
