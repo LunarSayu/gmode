@@ -8,6 +8,7 @@
 #include "solver.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/modify/AppDelegate.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -307,6 +308,12 @@ namespace {
         return count;
     }
 }
+
+// A test goes on from the start of the game to its end even if somebody minimizes the window.
+class $modify(AutotestApp, AppDelegate) {
+    void applicationDidEnterBackground() {}
+    void applicationWillEnterForeground() {}
+};
 
 class $modify(AutotestMenu, MenuLayer) {
     bool init() {
