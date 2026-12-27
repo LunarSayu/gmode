@@ -1,27 +1,36 @@
-cmake_minimum_required(VERSION 3.21)
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+name: Build GMode
 
-project(gmode VERSION 0.1.0)
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
 
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
-option(GMODE_AUTOTEST "Build the harness that runs the bot from a file (src/autotest.cpp)" OFF)
-if (NOT GMODE_AUTOTEST)
-    list(FILTER SOURCES EXCLUDE REGEX "/autotest\\.cpp$")
-endif()
-add_library(${PROJECT_NAME} SHARED ${SOURCES})
+permissions:
+  contents: write
 
-if (NOT DEFINED ENV{GEODE_SDK})
-    message(FATAL_ERROR "Unable to find Geode SDK! Please define GEODE_SDK environment variable to point to Geode")
-endif()
+jobs:
+  build:
+    name: Build (Android64)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
+      - name: Build Geode mod
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          target: Android64
+          sdk: v6.1.0
+          combine: false
+          path: bot
 
-# Draw on top of everything, as a mod menu should.
-set(IMGUI_HOOK_EARLY OFF)
-# Vendored matcool/gd-imgui-cocos@934958c with the cursor hack disabled (see src/backend.cpp).
-add_subdirectory(third_party/gd-imgui-cocos)
-target_link_libraries(${PROJECT_NAME} imgui-cocos)
-
-setup_geode_mod(${PROJECT_NAME})
+      - name: Upload .geode artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GMode-Android64
+          path: bot/build/*.geode
+          if-no-files-found: warn
+          retention-days: 30
